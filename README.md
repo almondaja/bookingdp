@@ -121,11 +121,30 @@ npx vercel logs --deployment <dpl_id> --scope almondajas-projects
 
 ### Frontend — Vercel
 - **New Project** → root `frontend/` (Vercel otomatis deteksi Vite).
-- Environment variable:
+- Environment variable **di project frontend** (project id
+  `prj_89ueoyUbOIeba47hU96f8aGRCxE9`, root = kosong):
   - `VITE_API_URL` = URL backend di atas
-  - `VITE_MIDTRANS_CLIENT_KEY` = client key sandbox Midtrans
+  - `VITE_MIDTRANS_CLIENT_KEY` = **Client Key** sandbox (`SB-Mid-client-…`)
   - (opsional) `VITE_MIDTRANS_SNAP_URL` = default sandbox sudah benar
 - Domain frontend ke `FRONTEND_ORIGIN` di backend agar CORS lolos.
+
+> **`VITE_*` wajib di project frontend, bukan backend.** Vite hanya membaca env
+> project yang membangun bundle saat *build time*, lalu menanam nilainya sebagai
+> literal di dalam JS. Menaruh `VITE_MIDTRANS_CLIENT_KEY` di project backend
+> (apalagi sebagai *sensitive*) **tidak berefek apa pun** — kode Go tidak
+> membacanya, dan bundle frontend tetap kosong. Setelah menambah/mengubah nilai,
+> frontend harus **di-build ulang**; menyimpan env saja tidak mengubah bundle
+> yang sudah live.
+>
+> Cara memverifikasi dari bundle yang live (tanpa buka dashboard):
+> ```bash
+> curl -s https://frontend-omega-rouge-44.vercel.app/assets/index-*.js | findstr /C:"clientKey"
+> ```
+> Kalau hasilnya `dataset.clientKey=""` berarti client key belum ikut ter-build.
+
+> **Client Key ≠ Server Key.** `SB-Mid-client-…` (publik, aman ada di browser)
+> untuk frontend. `SB-Mid-server-…` (rahasia) hanya untuk backend sebagai
+> `MIDTRANS_SERVER_KEY`. Jangan pernah menukar keduanya.
 
 ### Midtrans Sandbox
 1. Daftar/akun dashboard sandbox: https://dashboard.sandbox.midtrans.com
