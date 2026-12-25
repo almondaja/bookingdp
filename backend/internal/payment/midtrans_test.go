@@ -48,6 +48,36 @@ func TestKeyKind(t *testing.T) {
 	}
 }
 
+// keyMode/hostMode dipakai untuk mendeteksi salah-pasang mode lebih awal.
+// Kasus nyata: key production (Mid-server-…) dipakai dengan host sandbox ->
+// Snap membalas 401 dan snap_token kosong tanpa pesan apa pun di UI.
+func TestKeyModeHostMode(t *testing.T) {
+	key := []struct{ in, harap string }{
+		{"SB-Mid-server-abc123", "sandbox"},
+		{" SB-Mid-server-abc123\n", "sandbox"},
+		{"SB-Mid-client-abc123", "sandbox"},
+		{"Mid-server-abc123", "production"},
+		{"Mid-client-abc123", "production"},
+		{"", ""},
+		{"apa-saja", ""},
+	}
+	for _, k := range key {
+		if got := keyMode(k.in); got != k.harap {
+			t.Errorf("keyMode(%q) = %q, harap %q", k.in, got, k.harap)
+		}
+	}
+	host := []struct{ in, harap string }{
+		{"https://app.sandbox.midtrans.com/snap/v1/transactions", "sandbox"},
+		{"https://app.midtrans.com/snap/v1/transactions", "production"},
+		{"http://localhost:8080/snap", ""},
+	}
+	for _, h := range host {
+		if got := hostMode(h.in); got != h.harap {
+			t.Errorf("hostMode(%q) = %q, harap %q", h.in, got, h.harap)
+		}
+	}
+}
+
 func TestVerifySignature_Sah(t *testing.T) {
 	c := newTestClient()
 	// signature dihitung manual sesuai rumus SHA512(order_id+status_code+amount+key)

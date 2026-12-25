@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -24,11 +25,42 @@ type Client struct {
 }
 
 func NewClient(serverKey, snapURL string) *Client {
+	// Deteksi dini salah-pasang mode: key production dikirim ke host sandbox
+	// (atau sebaliknya) selalu ditolak Midtrans, tapi gejalanya cuma
+	// snap_token kosong. Peringatkan sekali saat klien dibuat.
+	if mk, mh := keyMode(serverKey), hostMode(snapURL); mk != "" && mh != "" && mk != mh {
+		log.Printf("PERINGATAN midtrans: key bermode %s tapi Snap URL bermode %s — "+
+			"pasang MIDTRANS_IS_PRODUCTION sesuai mode key", mk, mh)
+	}
 	return &Client{
 		serverKey: serverKey,
 		snapURL:   snapURL,
 		http:      &http.Client{Timeout: 15 * time.Second},
 	}
+}
+
+// keyMode membaca mode dari prefix key: "sandbox" (SB-Mid-…), "production"
+// (Mid-…), atau "" kalau bentuknya tidak dikenal.
+func keyMode(k string) string {
+	k = strings.TrimSpace(k)
+	switch {
+	case strings.HasPrefix(k, "SB-Mid-"):
+		return "sandbox"
+	case strings.HasPrefix(k, "Mid-"):
+		return "production"
+	}
+	return ""
+}
+
+// hostMode membaca mode dari URL Snap yang dipakai.
+func hostMode(u string) string {
+	if strings.Contains(u, "app.sandbox.midtrans.com") {
+		return "sandbox"
+	}
+	if strings.Contains(u, "app.midtrans.com") {
+		return "production"
+	}
+	return ""
 }
 
 // snapRequest body untuk POST /snap/v1/transactions.
@@ -133,8 +165,8 @@ func (c *Client) CreateSnapTransaction(ctx context.Context, b *booking.Booking) 
 		// Sertakan JENIS key (bukan nilainya) + host tujuan. 403 "Access denied"
 		// hampir selalu berarti key sandbox dipakai ke host production atau
 		// sebaliknya, jadi info ini langsung menunjuk penyebabnya.
-		return "", "", fmt.Errorf("midtrans snap HTTP %d: %s (keyKind=%s host=%s)",
-			resp.StatusCode, raw, c.keyKind(), c.snapURL)
+		return "", "", fmt.Errorf("midtrans snap HTTP %d: %s (keyKind=%s host=%s modeKey=%s modeHost=%s)",
+			resp.StatusCode, raw, c.keyKind(), c.snapURL, keyMode(c.serverKey), hostMode(c.snapURL))
 	}
 	var sr snapResponse
 	if err := json.Unmarshal(raw, &sr); err != nil {
