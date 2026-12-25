@@ -3,7 +3,7 @@ package handler
 import (
 	"net/http"
 
-	"github.com/raymond/bookingdp/backend/internal/server"
+	"github.com/raymond/bookingdp/backend/server"
 )
 
 // Handler adalah entry point Vercel serverless (@vercel/go).

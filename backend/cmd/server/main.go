@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/raymond/bookingdp/backend/internal/server"
+	"github.com/raymond/bookingdp/backend/server"
 )
 
 func main() {
