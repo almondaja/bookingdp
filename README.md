@@ -246,10 +246,29 @@ Arti tiap bagian:
 | `len=` | Panjang key. Sandbox server key yang normal ≈ 38 karakter |
 | `spasiDiUjung=true` | Key ter-paste dengan spasi/newline (kode sudah `TrimSpace`, tapi perbaiki nilainya juga) |
 
+Baris `modeKey=` / `modeHost=` (ditambahkan kemudian) menyebut mode key dan
+mode host secara terpisah, jadi salah-pasang langsung terlihat:
+
+```
+snap token gagal untuk BK-XXXX: midtrans snap HTTP 401: {"error":"Unauthorized"}
+(keyKind=production len=35 spasiDiUjung=false host=https://app.sandbox.midtrans.com/...
+ modeKey=production modeHost=sandbox)
+```
+
+Kalau `modeKey` ≠ `modeHost`, backend juga menulis peringatan sekali saat
+klien dibuat:
+
+```
+PERINGATAN midtrans: key bermode production tapi Snap URL bermode sandbox
+— pasang MIDTRANS_IS_PRODUCTION sesuai mode key
+```
+
 Membedakan penyebabnya:
 
-- **`401 {"error":"Unauthorized"}`** → key tidak dikenali sama sekali. Ini yang
-  muncul untuk key palsu/acak, jadi 401 = salah nilai key.
+- **`401 {"error":"Unauthorized"}`** → key tidak dikenali host yang dituju.
+  Ada dua sebab: (a) nilai key salah/acak, atau (b) **mode key ≠ mode host** —
+  key production (`Mid-server-…`) dikirim ke host sandbox atau sebaliknya.
+  Cek dulu `modeKey` vs `modeHost` sebelum menyalahkan nilainya.
 - **`403 {"error":"Access denied"}`** meski `keyKind` dan host sudah benar →
   key **valid dan dikenali Midtrans**, tetapi akun/kredensial itu tidak
   diizinkan memakai Snap. Periksa berurutan:
@@ -260,9 +279,16 @@ Membedakan penyebabnya:
   2. Status akun/aktivasi Snap: menu **Snap** harus sudah aktif. Akun yang
      belum menyelesaikan aktivasi bisnis tidak bisa membuat transaksi.
   3. Kalau key diambil dari dashboard **production**, nilainya akan berprefix
-     `Mid-server-` dan pasti 403 terhadap host sandbox.
-- Sudah diuji: memindahkan region fungsi ke `sin1` **tidak** mengubah apa pun
-  (tetap 403), jadi ini bukan masalah geo/IP. Jangan buang waktu ke arah itu.
+     `Mid-server-` dan pasti gagal terhadap host sandbox.
+- Sudah diuji: memindahkan region fungsi ke `sin1` **tidak** mengubah apa pun,
+  jadi ini bukan masalah geo/IP. Jangan buang waktu ke arah itu.
+
+> **Jangan menebak prefix key.** `SB-Mid-server-…` juga mengandung teks
+> `Mid-server`, jadi "kelihatannya sudah `Mid-`" bukan bukti mode production.
+> Yang menentukan adalah karakter paling depan (`SB-` vs langsung `Mid-`).
+> Baca dari ukuran, bukan dari ingatan: key sandbox ≈ 38 karakter, key
+> production biasanya lebih pendek. Lebih aman lagi, percayai `modeKey` di log
+> — nilainya dihitung dari key yang benar-benar dipakai deployment.
 
 > Penting: status booking **hanya** berubah lewat webhook Midtrans yang sudah
 > diverifikasi `signature_key` — redirect browser tidak pernah mengubah status.
