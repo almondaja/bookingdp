@@ -43,19 +43,26 @@ func (s *Service) Slots(ctx context.Context, fieldID, date string) ([]Slot, erro
 	}
 	dayType := dayType(dateT)
 
+	// field_rates menyimpan RENTANG jam (mis. 8..16 = jam 8,9,...,15).
+	// generate_series dipakai untuk meng-expand tiap rentang jadi slot per jam.
+	// DISTINCT ON (h) + ORDER BY price memilih harga termurah bila ada rentang
+	// yang tumpang-tindih.
 	rows, err := s.pool.Query(ctx, `
-		WITH rates AS (
-			SELECT start_hour, end_hour, price FROM field_rates
-			WHERE field_id=$1 AND day_type=$2
+		WITH hours AS (
+			SELECT DISTINCT ON (h) h, price
+			FROM field_rates fr
+			CROSS JOIN LATERAL generate_series(fr.start_hour, fr.end_hour - 1) AS h
+			WHERE fr.field_id = $1 AND fr.day_type = $2
+			ORDER BY h, price
 		)
-		SELECT r.start_hour, r.price,
+		SELECT hours.h, hours.price,
 		       COALESCE(b.status,''),
 		       COALESCE(b.code,'')
-		FROM rates r
+		FROM hours
 		LEFT JOIN bookings b
-		       ON b.field_id=$1 AND b.booking_date=$3 AND b.start_hour=r.start_hour
+		       ON b.field_id=$1 AND b.booking_date=$3 AND b.start_hour=hours.h
 		      AND b.status IN ('pending_payment','held','confirmed','paid_full','needs_admin_check')
-		ORDER BY r.start_hour`,
+		ORDER BY hours.h`,
 		fieldID, dayType, date)
 	if err != nil {
 		return nil, err
@@ -63,7 +70,6 @@ func (s *Service) Slots(ctx context.Context, fieldID, date string) ([]Slot, erro
 	defer rows.Close()
 
 	byHour := map[int]Slot{}
-	var hours []int
 	for rows.Next() {
 		var h int
 		var price int64
@@ -72,18 +78,9 @@ func (s *Service) Slots(ctx context.Context, fieldID, date string) ([]Slot, erro
 			return nil, err
 		}
 		byHour[h] = Slot{Hour: h, Price: price, Status: statusOf(st), Code: code}
-		hours = append(hours, h)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-
-	// Slot dengan rate tapi tanpa baris hasil (kosong penuh jam buka).
-	for h := 0; h <= 23; h++ {
-		if sl, ok := byHour[h]; ok {
-			_ = sl
-			hours = append([]int{}, hours...)
-		}
 	}
 
 	out := make([]Slot, 0, len(byHour))
