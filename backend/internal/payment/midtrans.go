@@ -33,8 +33,20 @@ func NewClient(serverKey, snapURL string) *Client {
 // snapRequest body untuk POST /snap/v1/transactions.
 type snapRequest struct {
 	TransactionDetails transactionDetails `json:"transaction_details"`
+	ItemDetails        []itemDetail       `json:"item_details"`
 	CustomerDetail     customerDetail     `json:"customer_details"`
 	Expiry             expiry             `json:"expiry"`
+}
+
+// itemDetail rincian item untuk Snap. Menurut dokumentasi Midtrans parameter
+// item_details bersifat OPSIONAL (wajib hanya untuk Akulaku), jadi ini bukan
+// syarat mutlak — tapi dikirim agar rincian DP tampil rapi di halaman Snap.
+// Jumlah price*quantity tetap harus sama dengan gross_amount.
+type itemDetail struct {
+	ID       string `json:"id"`
+	Price    int64  `json:"price"`
+	Quantity int    `json:"quantity"`
+	Name     string `json:"name"`
 }
 
 type transactionDetails struct {
@@ -63,10 +75,18 @@ type snapResponse struct {
 // Durasi bayar mengikuti masa tahan slot (15 menit) -> transaction_expiry.
 func (c *Client) CreateSnapTransaction(ctx context.Context, b *booking.Booking) (token, orderID string, err error) {
 	orderID = fmt.Sprintf("%s-%d", b.Code, time.Now().Unix())
+	// Jumlah item_details * harga harus sama dengan gross_amount (DP), kalau
+	// tidak Midtrans menolak transaksi.
 	body, _ := json.Marshal(snapRequest{
 		TransactionDetails: transactionDetails{OrderID: orderID, GrossAmt: b.DpAmount},
-		CustomerDetail:     customerDetail{FirstName: b.CustomerName, Phone: b.CustomerWA},
-		Expiry:             expiry{Unit: "minute", Duration: 15},
+		ItemDetails: []itemDetail{{
+			ID:       "DP-" + b.Code,
+			Price:    b.DpAmount,
+			Quantity: 1,
+			Name:     fmt.Sprintf("DP %d%% Booking %s", b.DpPercent, b.Code),
+		}},
+		CustomerDetail: customerDetail{FirstName: b.CustomerName, Phone: b.CustomerWA},
+		Expiry:         expiry{Unit: "minute", Duration: 15},
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.snapURL, bytes.NewReader(body))

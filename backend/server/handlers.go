@@ -149,6 +149,11 @@ func createBookingHandler(bs *booking.Service, cfg *config.Config) http.HandlerF
 			token, orderID, mErr := midtransClient(cfg).CreateSnapTransaction(r.Context(), b)
 			if mErr == nil {
 				_ = bs.SetSnapToken(r.Context(), b.Code, token)
+			} else {
+				// Booking tetap 201 (slot sudah ditahan), tapi tanpa log ini
+				// tidak ada cara mengetahui apakah server key salah, mode
+				// sandbox/production tertukar, atau payload ditolak Midtrans.
+				log.Printf("snap token gagal untuk %s: %v", b.Code, mErr)
 			}
 			writeJSON(w, 201, map[string]any{
 				"code":          b.Code,
