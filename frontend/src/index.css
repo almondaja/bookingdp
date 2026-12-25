@@ -2,6 +2,58 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --brand: #12b76a;
+}
+
 body {
   -webkit-tap-highlight-color: transparent;
+  @apply bg-court-900 text-chalk font-body antialiased;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(250, 250, 245, 0.06) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+/* Garis putih lapangan: aksen struktural, bukan dekorasi */
+.court-line {
+  position: relative;
+}
+.court-line::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0 auto 0;
+  height: 2px;
+  background: rgba(250, 250, 245, 0.14);
+  border-radius: 999px;
+}
+
+/* Tiket dengan lubang perforasi di kiri-kanan */
+.ticket {
+  position: relative;
+  background: #fafaf5;
+  color: #12140f;
+}
+.ticket::before,
+.ticket::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #0b3d2e;
+  transform: translateY(-50%);
+}
+.ticket::before { left: -11px; }
+.ticket::after { right: -11px; }
+
+/* Label jam ala papan skor flip */
+.score-cell {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+::selection {
+  background: var(--brand);
+  color: #0b3d2e;
 }

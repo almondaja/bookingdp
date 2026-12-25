@@ -32,9 +32,9 @@ export function jamLabel(h) {
 
 // Peta status slot & booking ke teks/warna Indonesia.
 export const SLOT_LABEL = {
-  tersedia: { teks: 'Tersedia', warna: 'bg-green-100 text-green-800 border-green-300' },
-  ditahan: { teks: 'Ditahan', warna: 'bg-yellow-100 text-yellow-800 border-yellow-300' },
-  terisi: { teks: 'Terisi', warna: 'bg-gray-200 text-gray-500 border-gray-300' },
+  tersedia: { teks: 'Tersedia', warna: 'bg-chalk text-ink border-ink' },
+  ditahan: { teks: 'Ditahan', warna: 'bg-amber-board text-ink border-ink' },
+  terisi: { teks: 'Terisi', warna: 'bg-court-700 text-chalk/40 border-court-700' },
 }
 
 export const BOOKING_LABEL = {

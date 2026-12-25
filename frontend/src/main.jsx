@@ -74,81 +74,125 @@ export default function App() {
 
   if (booking) return <StatusPage code={booking.code} booking={booking} />
 
-  const namaUsaha = settings?.business_name || 'Booking Futsal'
+  const namaUsaha = settings?.business_name || 'BOOKING FUTSAL'
   return (
     <main className="max-w-lg mx-auto px-4 pb-24">
-      <header className="py-6 flex items-center gap-3">
-        {settings?.logo_url && <img src={settings.logo_url} alt="logo" className="h-10 w-10 rounded" />}
-        <h1 className="text-2xl font-bold">{namaUsaha}</h1>
+      {/* Masthead ala papan skor: garis lapangan + judul display tebal */}
+      <header className="py-8 court-line">
+        <div className="flex items-center gap-3">
+          {settings?.logo_url && <img src={settings.logo_url} alt="logo" className="h-11 w-11 border-2 border-ink shadow-hard-sm" />}
+          <div>
+            <p className="text-[11px] tracking-[0.35em] text-chalk/50 uppercase">Futsal · DP Online</p>
+            <h1 className="font-display text-4xl uppercase leading-none text-chalk">{namaUsaha}</h1>
+          </div>
+        </div>
       </header>
 
-      {/* 1. Pilih lapangan */}
-      <section className="mb-5">
-        <h2 className="font-semibold mb-2">1. Pilih lapangan</h2>
-        <div className="grid grid-cols-1 gap-2">
-          {fields.map(f => (
-            <button key={f.id} onClick={() => setFieldId(f.id)}
-              className={`text-left rounded-xl border p-3 transition ${f.id === fieldId ? 'border-brand bg-green-50' : 'border-gray-200 bg-white'}`}>
-              <span className="font-medium">{f.name}</span>
-              <span className="block text-sm text-gray-500">
-                Mulai {rupiah(Math.min(...f.rates.map(r => r.price), Infinity))}
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* 2. Pilih tanggal */}
-      <section className="mb-5">
-        <h2 className="font-semibold mb-2">2. Pilih tanggal</h2>
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {dates.map(d => (
-            <button key={d.iso} onClick={() => setDate(d.iso)}
-              className={`shrink-0 rounded-full px-3 py-2 text-sm border ${d.iso === date ? 'bg-brand text-white border-brand' : 'bg-white border-gray-200'}`}>
-              {d.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* 3. Pilih jam */}
-      <section className="mb-5">
-        <h2 className="font-semibold mb-2">3. Pilih jam</h2>
-        <div className="grid grid-cols-3 gap-2">
-          {slots.map(s => {
-            const L = SLOT_LABEL[s.status]
+      {/* 1. Pilih lapangan — kartu tiket dengan bayangan offset keras */}
+      <section className="mb-8">
+        <SectionTitle num="01" title="Pilih Lapangan" />
+        <div className="grid grid-cols-1 gap-3">
+          {fields.map(f => {
+            const aktif = f.id === fieldId
             return (
-              <button key={s.hour} disabled={s.status !== 'tersedia'} onClick={() => setSlot(s)}
-                className={`rounded-lg border p-2 text-sm ${slot?.hour === s.hour ? 'ring-2 ring-brand' : ''} ${L.warna} ${s.status !== 'tersedia' ? 'opacity-60' : ''}`}>
-                <span className="block">{jamLabel(s.hour)}</span>
-                <span className="block text-xs">{L.teks} · {rupiah(s.price)}</span>
+              <button key={f.id} onClick={() => setFieldId(f.id)}
+                className={`text-left border-2 p-4 transition-transform ${aktif ? 'bg-amber-board text-ink border-ink shadow-hard -translate-y-0.5' : 'bg-court-800 text-chalk border-chalk/20 hover:border-chalk/50'}`}>
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-xl uppercase tracking-wide">{f.name}</span>
+                  <span className={`score-cell text-xs border px-2 py-0.5 ${aktif ? 'border-ink' : 'border-chalk/30 text-chalk/60'}`}>
+                    {aktif ? 'DIPILIH' : 'PILIH'}
+                  </span>
+                </div>
+                <span className="block text-sm mt-1 opacity-70">
+                  Mulai {rupiah(Math.min(...f.rates.map(r => r.price), Infinity))} / jam
+                </span>
               </button>
             )
           })}
-          {!slots.length && <p className="text-sm text-gray-500 col-span-3">Tidak ada slot pada tanggal ini.</p>}
         </div>
       </section>
 
-      {/* 4. Data + bayar DP */}
+      {/* 2. Pilih tanggal — pil venue ala jadwal pertandingan */}
+      <section className="mb-8">
+        <SectionTitle num="02" title="Pilih Tanggal" />
+        <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4">
+          {dates.map(d => {
+            const aktif = d.iso === date
+            return (
+              <button key={d.iso} onClick={() => setDate(d.iso)}
+                className={`shrink-0 score-cell border-2 px-3 py-2 text-sm transition-transform ${aktif ? 'bg-brand text-court-900 border-ink shadow-hard-sm -translate-y-0.5 font-bold' : 'bg-court-800 text-chalk/70 border-chalk/20 hover:border-chalk/50'}`}>
+                {d.label}
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* 3. Pilih jam — grid sel papan skor */}
+      <section className="mb-8">
+        <SectionTitle num="03" title="Pilih Jam" />
+        <div className="grid grid-cols-3 gap-2.5">
+          {slots.map(s => {
+            const L = SLOT_LABEL[s.status]
+            const dipilih = slot?.hour === s.hour
+            return (
+              <button key={s.hour} disabled={s.status !== 'tersedia'} onClick={() => setSlot(s)}
+                className={`score-cell border-2 p-2 text-left ${dipilih ? 'bg-coral text-chalk border-ink shadow-hard-sm -translate-y-0.5' : L.warna} ${s.status !== 'tersedia' && !dipilih ? 'line-through' : ''}`}>
+                <span className="block font-bold text-sm">{jamLabel(s.hour)}</span>
+                <span className="block text-[11px] opacity-80">{L.teks} · {rupiah(s.price)}</span>
+              </button>
+            )
+          })}
+          {!slots.length && <p className="text-sm text-chalk/50 col-span-3">Tidak ada slot pada tanggal ini.</p>}
+        </div>
+        <div className="mt-3 flex gap-4 text-[11px] text-chalk/60">
+          <span><i className="inline-block w-3 h-3 bg-chalk border border-ink mr-1 align-middle" />Tersedia</span>
+          <span><i className="inline-block w-3 h-3 bg-amber-board border border-ink mr-1 align-middle" />Ditahan</span>
+          <span><i className="inline-block w-3 h-3 bg-court-700 border border-chalk/20 mr-1 align-middle" />Terisi</span>
+        </div>
+      </section>
+
+      {/* 4. Data + bayar DP — formulir di atas kertas tiket chalk */}
       <section>
-        <h2 className="font-semibold mb-2">4. Data pemesan & bayar DP</h2>
-        {error && <p className="mb-2 rounded-lg bg-red-50 border border-red-300 p-3 text-sm text-red-700">{error}</p>}
-        <form onSubmit={bayar} className="space-y-3">
-          <input value={nama} onChange={e => setNama(e.target.value)} required
-            placeholder="Nama lengkap" className="w-full rounded-lg border border-gray-300 p-3" />
-          <input value={wa} onChange={e => setWa(e.target.value)} required inputMode="tel"
-            placeholder="Nomor WhatsApp (08xx)" className="w-full rounded-lg border border-gray-300 p-3" />
-          <div className="rounded-lg bg-gray-100 p-3 text-sm">
-            Slot ditahan <b>15 menit</b> sampai pembayaran DP selesai.
-            {settings?.default_dp_percent && <> DP default <b>{settings.default_dp_percent}%</b> (dihitung server saat booking dibuat).</>}
+        <SectionTitle num="04" title="Data Pemesan & Bayar DP" />
+        {error && <p className="mb-3 border-2 border-coral bg-coral/20 text-chalk p-3 text-sm font-medium">{error}</p>}
+        <form onSubmit={bayar} className="space-y-3 ticket border-2 border-ink p-5 shadow-hard">
+          <label className="block">
+            <span className="block text-[11px] uppercase tracking-widest text-ink/60 mb-1">Nama lengkap</span>
+            <input value={nama} onChange={e => setNama(e.target.value)} required
+              placeholder="Nama kamu" className="w-full bg-white border-2 border-ink p-3 focus:outline-none focus:bg-amber-board/20" />
+          </label>
+          <label className="block">
+            <span className="block text-[11px] uppercase tracking-widest text-ink/60 mb-1">Nomor WhatsApp</span>
+            <input value={wa} onChange={e => setWa(e.target.value)} required inputMode="tel"
+              placeholder="08xx xxxx xxxx" className="w-full bg-white border-2 border-ink p-3 focus:outline-none focus:bg-amber-board/20" />
+          </label>
+          <div className="bg-ink text-chalk p-3 text-sm leading-relaxed">
+            Slot ditahan <b className="text-amber-board">15 menit</b> sampai pembayaran DP selesai.
+            {settings?.default_dp_percent && <> DP default <b className="text-amber-board">{settings.default_dp_percent}%</b> (dihitung server saat booking dibuat).</>}
           </div>
           <button disabled={!slot || loading}
-            className="w-full rounded-xl bg-brand text-white font-semibold p-3 disabled:opacity-50">
-            {loading ? 'Memproses…' : 'Bayar DP sekarang'}
+            className="w-full bg-brand text-court-900 font-display uppercase text-xl tracking-wide border-2 border-ink p-3 shadow-hard-sm active:translate-x-[3px] active:translate-y-[3px] active:shadow-none disabled:opacity-40 disabled:cursor-not-allowed">
+            {loading ? 'Memproses…' : 'Bayar DP Sekarang'}
           </button>
+          {!slot && <p className="text-center text-xs text-ink/50">Pilih lapangan, tanggal, dan jam dulu ya.</p>}
         </form>
       </section>
+
+      <footer className="mt-12 text-center text-[11px] tracking-[0.3em] uppercase text-chalk/40 court-line pt-6">
+        BookingDP — DP aman via Midtrans
+      </footer>
     </main>
+  )
+}
+
+function SectionTitle({ num, title }) {
+  return (
+    <h2 className="flex items-baseline gap-2 mb-3">
+      <span className="score-cell font-display text-coral text-lg">{num}</span>
+      <span className="font-display uppercase text-2xl text-chalk tracking-wide">{title}</span>
+      <span className="flex-1 border-b-2 border-dashed border-chalk/20 mb-1" />
+    </h2>
   )
 }
 
@@ -161,25 +205,33 @@ function StatusPage({ code, booking: initial }) {
   }, [code])
   const label = BOOKING_LABEL[b.status] || b.status
   return (
-    <main className="max-w-lg mx-auto px-4 py-10 text-center">
-      <h1 className="text-xl font-bold mb-1">Status Booking</h1>
-      <p className="text-4xl font-mono font-bold tracking-widest mb-4">{b.code}</p>
-      <span className="inline-block rounded-full px-4 py-2 bg-yellow-100 text-yellow-900">{label}</span>
-      <dl className="mt-6 text-left space-y-2 bg-white rounded-xl border border-gray-200 p-4">
+    <main className="max-w-lg mx-auto px-4 py-12">
+      <h1 className="font-display uppercase text-3xl text-chalk text-center mb-6">Status Booking</h1>
+
+      {/* Kode booking sebagai tiket sobek dengan lubang perforasi */}
+      <div className="ticket border-2 border-ink shadow-hard py-8 text-center">
+        <p className="text-[11px] uppercase tracking-[0.35em] text-ink/50 mb-2">Kode Booking</p>
+        <p className="score-cell font-display text-5xl tracking-widest text-ink">{b.code}</p>
+        <div className="mt-4 flex justify-center">
+          <span className="score-cell inline-block bg-amber-board text-ink border-2 border-ink px-4 py-1.5 text-sm font-bold uppercase">{label}</span>
+        </div>
+      </div>
+
+      <dl className="mt-6 space-y-0 bg-court-800 border-2 border-chalk/20 p-5">
         <Row label="Total" value={rupiah(b.price_total)} />
         <Row label={`DP (${b.dp_percent}%)`} value={rupiah(b.dp_amount)} />
         <Row label="Sisa tagihan (bayar di tempat)" value={rupiah(b.sisa_tagihan)} strong />
       </dl>
-      <p className="mt-4 text-sm text-gray-500">Simpan kode booking ini untuk cek status kembali.</p>
+      <p className="mt-4 text-center text-sm text-chalk/50">Simpan kode booking ini untuk cek status kembali.</p>
     </main>
   )
 }
 
 function Row({ label, value, strong }) {
   return (
-    <div className="flex justify-between">
-      <dt className="text-gray-500">{label}</dt>
-      <dd className={strong ? 'font-bold' : ''}>{value}</dd>
+    <div className="flex justify-between py-1.5 border-b border-dashed border-chalk/15 last:border-0">
+      <dt className="text-chalk/60 text-sm">{label}</dt>
+      <dd className={`score-cell text-chalk ${strong ? 'font-bold text-amber-board' : ''}`}>{value}</dd>
     </div>
   )
 }
