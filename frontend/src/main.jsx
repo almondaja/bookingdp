@@ -6,14 +6,32 @@ import { rupiah, todayISO, nextDays, jamLabel, SLOT_LABEL, BOOKING_LABEL } from 
 
 // Muat Midtrans Snap (sandbox by default) sebelum render.
 const snapURL = import.meta.env.VITE_MIDTRANS_SNAP_URL || 'https://app.sandbox.midtrans.com/snap/snap.js'
+const clientKey = (import.meta.env.VITE_MIDTRANS_CLIENT_KEY || '').trim()
+// Mode client key harus sama dengan mode Snap URL, kalau tidak popup bayar
+// pasti gagal walau token dari backend valid.
+//   sandbox    -> SB-Mid-client-…  + app.sandbox.midtrans.com
+//   production -> Mid-client-…     + app.midtrans.com
+const clientKeyMode = clientKey.startsWith('SB-Mid-client-') ? 'sandbox'
+  : clientKey.startsWith('Mid-client-') ? 'production'
+  : clientKey ? 'tidak dikenal' : 'kosong'
+const snapMode = snapURL.includes('app.sandbox.midtrans.com') ? 'sandbox' : 'production'
+const snapModeCocok = clientKeyMode === snapMode
+
 function loadSnap() {
   return new Promise(resolve => {
-    if (window.snap) return resolve()
+    if (window.snap) return resolve(true)
+    if (!clientKey) {
+      console.warn('[snap] VITE_MIDTRANS_CLIENT_KEY kosong — popup pembayaran tidak akan bisa dibuka')
+      return resolve(false)
+    }
+    if (!snapModeCocok) {
+      console.warn(`[snap] client key mode=${clientKeyMode} tapi Snap URL mode=${snapMode} — keduanya harus sama`)
+    }
     const s = document.createElement('script')
     s.src = snapURL
-    s.dataset.clientKey = import.meta.env.VITE_MIDTRANS_CLIENT_KEY || ''
-    s.onload = resolve
-    s.onerror = resolve // tanpa snap, pelanggan tetap melihat kode booking
+    s.dataset.clientKey = clientKey
+    s.onload = () => resolve(true)
+    s.onerror = () => resolve(false) // tanpa snap, pelanggan tetap melihat kode booking
     document.head.appendChild(s)
   })
 }
@@ -42,6 +60,7 @@ export default function App() {
   const [wa, setWa] = useState('')
   const [booking, setBooking] = useState(null)
   const [error, setError] = useState('')
+  const [payError, setPayError] = useState('')
   const [loading, setLoading] = useState(false)
 
   useEffect(() => { api.settings().then(setSettings).catch(() => {}) }, [])
@@ -58,13 +77,20 @@ export default function App() {
   async function bayar(e) {
     e.preventDefault()
     setError('')
+    setPayError('')
     setLoading(true)
     try {
       const b = await api.createBooking({ field_id: fieldId, date, start_hour: slot.hour, customer_name: nama, customer_wa: wa })
       setBooking(b)
-      // Buka Midtrans Snap (sandbox) di tab yang sama.
+      // Buka Midtrans Snap di tab yang sama.
       if (b.snap_token && window.snap) {
         window.snap.pay(b.snap_token)
+      } else if (!b.snap_token) {
+        // Token kosong = server gagal membuat transaksi Snap (penyebabnya
+        // ditulis di log backend: "snap token gagal untuk <kode>: ...").
+        setPayError('Kode booking tersimpan, tapi pembayaran online belum bisa dibuka. Simpan kode di bawah dan hubungi admin.')
+      } else {
+        setPayError('Skrip pembayaran Midtrans gagal dimuat. Muat ulang halaman lalu coba lagi, atau hubungi admin dengan kode booking kamu.')
       }
     } catch (err) {
       setError(err.message)
@@ -73,7 +99,7 @@ export default function App() {
     }
   }
 
-  if (booking) return <StatusPage code={booking.code} booking={booking} />
+  if (booking) return <StatusPage code={booking.code} booking={booking} payError={payError} />
 
   const namaUsaha = settings?.business_name || 'BOOKING FUTSAL'
   return (
@@ -198,7 +224,7 @@ function SectionTitle({ num, title }) {
 }
 
 // Halaman status: kode booking + sisa tagihan, polling tiap 5 detik.
-function StatusPage({ code, booking: initial }) {
+function StatusPage({ code, booking: initial, payError }) {
   const [b, setB] = useState(initial)
   useEffect(() => {
     const t = setInterval(() => api.booking(code).then(setB).catch(() => {}), 5000)
@@ -208,6 +234,10 @@ function StatusPage({ code, booking: initial }) {
   return (
     <main className="max-w-lg mx-auto px-4 py-12">
       <h1 className="font-display uppercase text-3xl text-chalk text-center mb-6">Status Booking</h1>
+
+      {payError && (
+        <p className="mb-4 border-2 border-coral bg-coral/20 text-chalk p-3 text-sm font-medium">{payError}</p>
+      )}
 
       {/* Kode booking sebagai tiket sobek dengan lubang perforasi */}
       <div className="ticket border-2 border-ink shadow-hard py-8 text-center">

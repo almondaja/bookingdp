@@ -168,6 +168,48 @@ npx vercel logs --deployment <dpl_id> --scope almondajas-projects
 > untuk frontend. `SB-Mid-server-…` (rahasia) hanya untuk backend sebagai
 > `MIDTRANS_SERVER_KEY`. Jangan pernah menukar keduanya.
 
+#### Prefix key: `SB-` vs `Mid-` (sumber kebingungan paling sering)
+
+Key **tidak** "berawalan `Mid-`" dalam kedua mode. Prefix yang menentukan mode:
+
+| Mode | Server Key (backend) | Client Key (frontend) | Host Snap | `MIDTRANS_IS_PRODUCTION` |
+|---|---|---|---|---|
+| Sandbox | `SB-Mid-server-…` | `SB-Mid-client-…` | `app.sandbox.midtrans.com` | `false` |
+| Production | `Mid-server-…` | `Mid-client-…` | `app.midtrans.com` | `true` |
+
+`SB-Mid-server-…` **tidak** diawali `Mid-` — ia diawali `SB-`; substring
+`Mid-server` ada di tengah. Jadi kalau di env terlihat "ada `Mid-`-nya", itu
+belum tentu key production. Yang benar-benar production adalah yang karakternya
+diawali `Mid-` **tanpa** `SB-` di depan.
+
+#### Resep pasti Opsi A (semua sandbox)
+
+Keempat nilai harus satu mode. Kalau salah satu berbeda, Snap gagal walau
+kode booking tetap dibuat.
+
+1. Backend (project `bookingdp-api`) → `MIDTRANS_SERVER_KEY` = **Server Key**
+   dari https://dashboard.sandbox.midtrans.com → Settings → Access Keys
+   (bentuknya `SB-Mid-server-…`).
+2. Backend → `MIDTRANS_IS_PRODUCTION` = `false`.
+3. Frontend (project `frontend`) → `VITE_MIDTRANS_CLIENT_KEY` = **Client Key**
+   dari dashboard **sandbox** yang sama (bentuknya `SB-Mid-client-…`).
+4. Frontend → biarkan `VITE_MIDTRANS_SNAP_URL` kosong (default sandbox).
+5. **Rebuild frontend** (git push) + **rebuild backend** (git push, bukan
+   tombol Redeploy). Env baru tidak dipakai deployment lama.
+
+Hapus juga salinan `VITE_MIDTRANS_CLIENT_KEY` kalau ada di project backend —
+kode Go tidak membacanya, jadi nilai itu hanya menyesatkan saat audit.
+
+Cek hasilnya tanpa buka dashboard:
+
+```bash
+# client key yang benar-benar ter-inline di bundle live
+curl -s https://frontend-omega-rouge-44.vercel.app/assets/index-*.js | findstr /C:"clientKey"
+# harus berisi SB-Mid-client-...
+```
+
+Kalau masih `Mid-client-…`, berarti langkah 5 (rebuild) belum jalan.
+
 ### Midtrans Sandbox
 1. Daftar/akun dashboard sandbox: https://dashboard.sandbox.midtrans.com
 2. Settings → Access Keys: salin **Server Key** (→ `MIDTRANS_SERVER_KEY`) dan
