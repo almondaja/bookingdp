@@ -1,6 +1,7 @@
 // API client — BASE URL dari env (VITE_API_URL) untuk produksi,
 // default localhost:8080 untuk development.
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+// .trim() penting: nilai env di Vercel sering ikut trailing whitespace/newline.
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8080').trim().replace(/\/+$/, '')
 
 async function req(path, options = {}) {
   const res = await fetch(`${API_URL}${path}`, {
