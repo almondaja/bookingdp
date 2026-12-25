@@ -25,6 +25,18 @@ const (
 	holdDuration = 15 * time.Minute
 )
 
+// insertBookingSQL dipisah jadi konstanta agar kolomnya bisa diuji (lihat
+// service_test.go). PENTING: tabel bookings TIDAK punya kolom end_hour —
+// end_hour hanya ada di field_rates sebagai batas atas rentang. Nilai
+// Booking.EndHour dihitung di Go (start_hour + 1). Meminta kolom yang tidak
+// ada di RETURNING membuat SELURUH pembuatan booking gagal 500.
+const insertBookingSQL = `
+	INSERT INTO bookings
+		(code, field_id, booking_date, start_hour, customer_name, customer_wa,
+		 price_total, dp_percent, dp_amount, status, hold_expires_at)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+	RETURNING id, created_at`
+
 // Service logika booking. Anti booking ganda:
 //  1. Transaksi + SELECT slot aktif, lalu INSERT.
 //  2. Jaring pengaman: partial unique index uq_active_slot_per_field di DB.
@@ -123,15 +135,10 @@ func (s *Service) Create(ctx context.Context, req SlotReq, dpPercentDefault int)
 		PriceTotal: price, DpPercent: dpPct, DpAmount: dpAmount,
 		Status: StatusHeld, HoldExpiresAt: &hold,
 	}
-	err = tx.QueryRow(ctx, `
-		INSERT INTO bookings
-			(code, field_id, booking_date, start_hour, customer_name, customer_wa,
-			 price_total, dp_percent, dp_amount, status, hold_expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		RETURNING id, end_hour, created_at`,
+	err = tx.QueryRow(ctx, insertBookingSQL,
 		b.Code, b.FieldID, b.BookingDate, b.StartHour, b.CustomerName, b.CustomerWA,
 		b.PriceTotal, b.DpPercent, b.DpAmount, b.Status, b.HoldExpiresAt,
-	).Scan(&b.ID, &b.EndHour, &b.CreatedAt)
+	).Scan(&b.ID, &b.CreatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrSlotTaken // anti booking ganda, level database

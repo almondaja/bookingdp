@@ -3,10 +3,11 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
-	"time"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -138,6 +139,9 @@ func createBookingHandler(bs *booking.Service, cfg *config.Config) http.HandlerF
 		case errors.Is(err, booking.ErrSlotInvalid):
 			errJSON(w, 400, "data booking tidak valid")
 		case err != nil:
+			// Tanpa log ini, error DB apa pun tampil sebagai "kesalahan server"
+			// dan tidak bisa didiagnosis dari luar (lihat runtime logs Vercel).
+			log.Printf("createBooking gagal: %v", err)
 			errJSON(w, 500, "kesalahan server")
 		default:
 			// Minta Snap token (DP). Gagal request Midtrans tetap 201:
