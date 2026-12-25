@@ -121,7 +121,7 @@ func main() {
 				(code, field_id, booking_date, start_hour, customer_name, customer_wa,
 				 price_total, dp_percent, dp_amount, status, hold_expires_at)
 			VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,30,$8,$9,$10)
-			ON CONFLICT DO NOTHING`,
+			ON CONFLICT (code) DO NOTHING`,
 			code, fieldIDs[ex.field], date, ex.hour, ex.name, ex.wa,
 			price, dp, status, hold); err != nil {
 			log.Fatal(err)

@@ -3,7 +3,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 CREATE TABLE IF NOT EXISTS fields (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name       TEXT NOT NULL,
+    name       TEXT NOT NULL UNIQUE,
     is_active  BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_slot_per_field
     ON bookings (field_id, booking_date, start_hour)
     WHERE status IN ('pending_payment','held','confirmed','paid_full','needs_admin_check');
+
+-- field_rates perlu cascade saat field dihapus ulang (idempoten)
+ALTER TABLE fields DROP CONSTRAINT IF EXISTS fields_name_key;
+ALTER TABLE fields ADD CONSTRAINT fields_name_key UNIQUE (name);
 
 CREATE TABLE IF NOT EXISTS payments (
     id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
