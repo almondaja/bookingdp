@@ -1,3 +1,4 @@
+// Handler Vercel: project root directory = backend (lihat Project Settings).
 package handler
 
 import (
