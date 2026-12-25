@@ -120,13 +120,35 @@ npx vercel logs --deployment <dpl_id> --scope almondajas-projects
 > aslinya di password manager.
 
 ### Frontend — Vercel
-- **New Project** → root `frontend/` (Vercel otomatis deteksi Vite).
+- **New Project** → **Root Directory wajib `frontend`** (Vercel otomatis deteksi Vite).
 - Environment variable **di project frontend** (project id
-  `prj_89ueoyUbOIeba47hU96f8aGRCxE9`, root = kosong):
+  `prj_89ueoyUbOIeba47hU96f8aGRCxE9`):
   - `VITE_API_URL` = URL backend di atas
-  - `VITE_MIDTRANS_CLIENT_KEY` = **Client Key** sandbox (`SB-Mid-client-…`)
+  - `VITE_MIDTRANS_CLIENT_KEY` = **Client Key** dengan mode yang **sama** dengan
+    server key (`SB-Mid-client-…` untuk sandbox, `Mid-client-…` untuk production)
   - (opsional) `VITE_MIDTRANS_SNAP_URL` = default sandbox sudah benar
 - Domain frontend ke `FRONTEND_ORIGIN` di backend agar CORS lolos.
+
+> **Root Directory project frontend HARUS `frontend`.** Repo ini monorepo
+> (`backend/` + `frontend/`), jadi tanpa Root Directory build dijalankan di akar
+> repo yang tidak punya `package.json`. Gejalanya khas:
+> ```
+> Cloning github.com/almondaja/bookingdp (Branch: main, ...)
+> Running "vercel build"
+> sh: line 1: vite: command not found
+> Error: [BUILD_UTILS_SPAWN_127] Command "vite build" exited with 127
+> ```
+> Penyebabnya: **tidak ada langkah `Installing dependencies`** sama sekali di log.
+> Bandingkan dengan build yang sehat — harus ada baris ini sebelum build:
+> ```
+> Installing dependencies...
+> added 131 packages
+> Running "npm run build"
+> ```
+> Perbaikannya: Project Settings → **Root Directory = `frontend`** (atau
+> `PATCH /v9/projects/{id}` dengan `{"rootDirectory":"frontend"}`). Setelah itu
+> **selalu** perlu deployment baru — mengubah setting tidak menyembuhkan build
+> lama.
 
 > **`VITE_*` wajib di project frontend, bukan backend.** Vite hanya membaca env
 > project yang membangun bundle saat *build time*, lalu menanam nilainya sebagai
