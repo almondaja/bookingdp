@@ -28,7 +28,6 @@ export default function App() {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
-  if (route.startsWith('#admin')) return <Admin />
   useEffect(() => { loadSnap() }, [])
   const [settings, setSettings] = useState(null)
   const [fields, setFields] = useState([])
@@ -51,6 +50,8 @@ export default function App() {
     setSlot(null)
     api.slots(fieldId, date).then(d => setSlots(d.slots)).catch(() => setError('Gagal memuat slot'))
   }, [fieldId, date])
+
+  if (route.startsWith('#admin')) return <Admin />
 
   async function bayar(e) {
     e.preventDefault()
