@@ -1,0 +1,25 @@
+# Blueprint Render — deploy otomatis backend BookingDP.
+# Import repo ini di https://dashboard.render.com/blueprint (New → Blueprint).
+services:
+  - type: web
+    name: bookingdp-api
+    runtime: go
+    rootDir: backend
+    buildCommand: go build -o app ./cmd/server
+    startCommand: ./app
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        sync: false        # isi manual dengan connection string Neon
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false        # isi manual (mis. admin123 untuk demo)
+      - key: ADMIN_JWT_SECRET
+        generateValue: true
+      - key: MIDTRANS_SERVER_KEY
+        sync: false        # server key sandbox Midtrans
+      - key: MIDTRANS_IS_PRODUCTION
+        value: "false"
+      - key: FRONTEND_ORIGIN
+        value: https://frontend-omega-rouge-44.vercel.app
