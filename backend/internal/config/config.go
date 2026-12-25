@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // Config berisi semua kredensial/pengaturan dari environment variable.
@@ -20,11 +21,15 @@ type Config struct {
 
 func Load() (*Config, error) {
 	c := &Config{
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		JWTSecret:         os.Getenv("ADMIN_JWT_SECRET"),
-		AdminUser:         getenv("ADMIN_USERNAME", "admin"),
-		AdminPass:         os.Getenv("ADMIN_PASSWORD"),
-		MidtransServerKey: os.Getenv("MIDTRANS_SERVER_KEY"),
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		JWTSecret:   os.Getenv("ADMIN_JWT_SECRET"),
+		AdminUser:   getenv("ADMIN_USERNAME", "admin"),
+		AdminPass:   os.Getenv("ADMIN_PASSWORD"),
+		// Trim penting: nilai env yang di-paste ke dashboard Vercel sering
+		// membawa newline/spasi di ujung. Midtrans merespons 403 "Access denied"
+		// (bukan 401) bila key yang dikirim tidak persis sama, jadi bug ini
+		// sulit dilacak tanpa sanitasi eksplisit.
+		MidtransServerKey: strings.TrimSpace(os.Getenv("MIDTRANS_SERVER_KEY")),
 		SettingUpstream:   os.Getenv("FRONTEND_ORIGIN"),
 	}
 	prod, _ := strconv.ParseBool(getenv("MIDTRANS_IS_PRODUCTION", "false"))

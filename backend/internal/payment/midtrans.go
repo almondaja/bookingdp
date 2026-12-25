@@ -73,20 +73,27 @@ type snapResponse struct {
 
 // keyKind mengklasifikasikan server key TANPA membocorkan nilainya, supaya
 // log produksi bisa menunjukkan salah-konfigurasi sandbox/production.
+// Klasifikasi memakai nilai yang sudah di-trim agar key yang benar tapi
+// ter-paste dengan spasi/newline tidak dilaporkan sebagai "format tidak
+// dikenal" — justru bentuk itulah penyebab 403 "Access denied", jadi
+// panjang asli dan flag spasi ikut dicatat sebagai bukti.
 func (c *Client) keyKind() string {
-	k := c.serverKey
+	asli := c.serverKey
+	k := strings.TrimSpace(asli)
+	var jenis string
 	switch {
 	case k == "":
-		return "kosong"
+		jenis = "kosong"
 	case strings.HasPrefix(k, "SB-Mid-server-"):
-		return "sandbox"
+		jenis = "sandbox"
 	case strings.HasPrefix(k, "Mid-server-"):
-		return "production"
+		jenis = "production"
 	case strings.HasPrefix(k, "SB-Mid-client-"), strings.HasPrefix(k, "Mid-client-"):
-		return "SALAH: ini client key, harus server key"
+		jenis = "SALAH: ini client key, harus server key"
 	default:
-		return "format tidak dikenal"
+		jenis = "format tidak dikenal"
 	}
+	return fmt.Sprintf("%s len=%d spasiDiUjung=%t", jenis, len(asli), k != asli)
 }
 
 // CreateSnapTransaction meminta Snap token untuk DP booking.

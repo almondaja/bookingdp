@@ -3,6 +3,8 @@ package payment
 import (
 	"crypto/sha512"
 	"encoding/hex"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/raymond/bookingdp/backend/internal/booking"
@@ -13,23 +15,35 @@ func newTestClient() *Client {
 }
 
 // keyKind dipakai untuk mendiagnosis 403 "Access denied" dari Snap tanpa
-// membocorkan isi key ke log.
+// membocorkan isi key ke log. Outputnya selalu berbentuk
+// "<jenis> len=<n> spasiDiUjung=<bool>", jadi assertion memeriksa prefiks
+// sekaligus bukti bentuk key (panjang & spasi) yang jadi penyebab 403.
 func TestKeyKind(t *testing.T) {
 	kasus := []struct {
-		key      string
-		harusnya string
+		key        string
+		jenis      string
+		panjang    int
+		spasiUjung bool
 	}{
-		{"", "kosong"},
-		{"SB-Mid-server-abc123", "sandbox"},
-		{"Mid-server-abc123", "production"},
-		{"SB-Mid-client-abc123", "SALAH: ini client key, harus server key"},
-		{"Mid-client-abc123", "SALAH: ini client key, harus server key"},
-		{"apa-saja", "format tidak dikenal"},
+		{"", "kosong", 0, false},
+		{"SB-Mid-server-abc123", "sandbox", 20, false},
+		{"Mid-server-abc123", "production", 17, false},
+		{"SB-Mid-client-abc123", "SALAH: ini client key, harus server key", 20, false},
+		{"Mid-client-abc123", "SALAH: ini client key, harus server key", 17, false},
+		{"apa-saja", "format tidak dikenal", 8, false},
+		// Kasus nyata: key ter-paste dengan newline di ujung -> 403 Access denied.
+		{"SB-Mid-server-abc123\n", "sandbox", 21, true},
+		{" SB-Mid-server-abc123 ", "sandbox", 22, true},
 	}
 	for _, k := range kasus {
 		c := NewClient(k.key, "")
-		if got := c.keyKind(); got != k.harusnya {
-			t.Errorf("keyKind(%q) = %q, harap %q", k.key, got, k.harusnya)
+		harap := fmt.Sprintf("%s len=%d spasiDiUjung=%t", k.jenis, k.panjang, k.spasiUjung)
+		if got := c.keyKind(); got != harap {
+			t.Errorf("keyKind(%q) = %q, harap %q", k.key, got, harap)
+		}
+		// Nilai key tidak boleh bocor ke log.
+		if strings.Contains(c.keyKind(), "abc123") {
+			t.Errorf("keyKind membocorkan isi key: %q", c.keyKind())
 		}
 	}
 }
