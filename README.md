@@ -76,6 +76,49 @@ Login admin demo: username `admin`, password = `ADMIN_PASSWORD` yang disemai.
   `FRONTEND_ORIGIN` = domain Vercel Anda).
 - Catat URL, mis. `https://bookingdp-api.onrender.com`.
 
+### Backend — Vercel (yang dipakai sekarang)
+
+Proyek `bookingdp-api` memakai **Root Directory = `backend`**. Ini punya dua
+konsekuensi operasional yang wajib diingat:
+
+1. **JANGAN pakai tombol "Redeploy" di dashboard.** Redeploy memakai ulang
+   snapshot file yang *sudah* di-root, lalu menerapkan `backend/` sekali lagi,
+   sehingga build gagal dalam ~1 detik dengan
+   `The specified Root Directory "backend" does not exist`.
+2. **Environment variable baru hanya terbaca oleh deployment baru.** Setelah
+   mengubah env di dashboard, deploy ulang lewat git:
+
+   ```bash
+   git commit --allow-empty -m "chore: rebuild untuk env baru"
+   git push origin main
+   ```
+
+   Tunggu build jadi `READY`, lalu arahkan alias produksi secara manual
+   (build dari git tidak otomatis jadi alias):
+
+   ```bash
+   npx vercel alias set <url-deployment-baru> bookingdp-api.vercel.app \
+     --scope almondajas-projects
+   ```
+
+`npx vercel deploy` dari dalam `backend/` juga gagal dengan pesan Root
+Directory yang sama, dan dari root repo gagal karena symlink `@vercel/build-utils`
+di Windows. Jadi **git push adalah satu-satunya jalur deploy yang andal.**
+
+`vercel.json` memakai `"regions": ["sin1"]` (Singapura) supaya latensi ke
+pengguna Indonesia jauh lebih rendah daripada default `iad1` (Virginia, AS).
+
+Membaca log runtime (hanya tersedia saat stream masih hidup, jadi jalankan
+sebelum memicu request):
+
+```bash
+npx vercel logs --deployment <dpl_id> --scope almondajas-projects
+```
+
+> Env bertipe **sensitive** di Vercel tidak bisa dibaca ulang lewat API maupun
+> `vercel env pull` (yang tertulis hanya `[SENSITIVE]`). Simpan salinan nilai
+> aslinya di password manager.
+
 ### Frontend — Vercel
 - **New Project** → root `frontend/` (Vercel otomatis deteksi Vite).
 - Environment variable:
@@ -92,6 +135,51 @@ Login admin demo: username `admin`, password = `ADMIN_PASSWORD` yang disemai.
    ke `https://<backend-anda>/api/payments/webhook` (HTTP POST).
 4. Kartu uji sandbox: `4811 1111 1111 1114`, CVV `123`, expiry bebas,
    OTP `112233`.
+
+#### Kalau Snap membalas `403 {"error":"Access denied"}`
+
+`createBooking` sengaja **tetap** mengembalikan 201 (slot sudah ditahan) walau
+Snap gagal, dan hanya menulis log. Jadi gejalanya adalah `snap_token: ""`.
+Baca log-nya:
+
+```bash
+npx vercel logs --deployment <dpl_id> --scope almondajas-projects
+```
+
+Baris yang dicari:
+
+```
+snap token gagal untuk BK-XXXX: midtrans snap HTTP 403: {"error":"Access denied"}
+(keyKind=sandbox len=38 spasiDiUjung=false host=https://app.sandbox.midtrans.com/...)
+```
+
+Arti tiap bagian:
+
+| Bagian | Arti |
+|---|---|
+| `keyKind=sandbox` | Key berprefix `SB-Mid-server-` → cocok untuk host sandbox |
+| `keyKind=production` | Key `Mid-server-` tapi host sandbox → set `MIDTRANS_IS_PRODUCTION=true` |
+| `keyKind=SALAH: ini client key` | Yang di-paste client key; ambil **Server Key** |
+| `len=` | Panjang key. Sandbox server key yang normal ≈ 38 karakter |
+| `spasiDiUjung=true` | Key ter-paste dengan spasi/newline (kode sudah `TrimSpace`, tapi perbaiki nilainya juga) |
+
+Membedakan penyebabnya:
+
+- **`401 {"error":"Unauthorized"}`** → key tidak dikenali sama sekali. Ini yang
+  muncul untuk key palsu/acak, jadi 401 = salah nilai key.
+- **`403 {"error":"Access denied"}`** meski `keyKind` dan host sudah benar →
+  key **valid dan dikenali Midtrans**, tetapi akun/kredensial itu tidak
+  diizinkan memakai Snap. Periksa berurutan:
+  1. Dashboard **sandbox** (https://dashboard.sandbox.midtrans.com) →
+     Settings → Access Keys: apakah key yang di-paste memang masih tertera
+     (belum di-regenerate)? Kalau pernah klik regenerate, nilai lama langsung
+     mati.
+  2. Status akun/aktivasi Snap: menu **Snap** harus sudah aktif. Akun yang
+     belum menyelesaikan aktivasi bisnis tidak bisa membuat transaksi.
+  3. Kalau key diambil dari dashboard **production**, nilainya akan berprefix
+     `Mid-server-` dan pasti 403 terhadap host sandbox.
+- Sudah diuji: memindahkan region fungsi ke `sin1` **tidak** mengubah apa pun
+  (tetap 403), jadi ini bukan masalah geo/IP. Jangan buang waktu ke arah itu.
 
 > Penting: status booking **hanya** berubah lewat webhook Midtrans yang sudah
 > diverifikasi `signature_key` — redirect browser tidak pernah mengubah status.
