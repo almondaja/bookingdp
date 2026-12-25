@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 import { api } from './lib/api'
 import { rupiah, todayISO, nextDays, jamLabel, SLOT_LABEL, BOOKING_LABEL } from './lib/format'
 
@@ -182,3 +183,5 @@ function Row({ label, value, strong }) {
     </div>
   )
 }
+
+createRoot(document.getElementById('root')).render(<App />)
