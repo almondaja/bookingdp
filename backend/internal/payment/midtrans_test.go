@@ -12,6 +12,28 @@ func newTestClient() *Client {
 	return NewClient("SB-Mid-server-testkey", "https://app.sandbox.midtrans.com/snap/v1/transactions")
 }
 
+// keyKind dipakai untuk mendiagnosis 403 "Access denied" dari Snap tanpa
+// membocorkan isi key ke log.
+func TestKeyKind(t *testing.T) {
+	kasus := []struct {
+		key      string
+		harusnya string
+	}{
+		{"", "kosong"},
+		{"SB-Mid-server-abc123", "sandbox"},
+		{"Mid-server-abc123", "production"},
+		{"SB-Mid-client-abc123", "SALAH: ini client key, harus server key"},
+		{"Mid-client-abc123", "SALAH: ini client key, harus server key"},
+		{"apa-saja", "format tidak dikenal"},
+	}
+	for _, k := range kasus {
+		c := NewClient(k.key, "")
+		if got := c.keyKind(); got != k.harusnya {
+			t.Errorf("keyKind(%q) = %q, harap %q", k.key, got, k.harusnya)
+		}
+	}
+}
+
 func TestVerifySignature_Sah(t *testing.T) {
 	c := newTestClient()
 	// signature dihitung manual sesuai rumus SHA512(order_id+status_code+amount+key)

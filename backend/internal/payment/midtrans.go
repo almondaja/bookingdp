@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/raymond/bookingdp/backend/internal/booking"
@@ -70,6 +71,24 @@ type snapResponse struct {
 	RedirectURL string `json:"redirect_url"`
 }
 
+// keyKind mengklasifikasikan server key TANPA membocorkan nilainya, supaya
+// log produksi bisa menunjukkan salah-konfigurasi sandbox/production.
+func (c *Client) keyKind() string {
+	k := c.serverKey
+	switch {
+	case k == "":
+		return "kosong"
+	case strings.HasPrefix(k, "SB-Mid-server-"):
+		return "sandbox"
+	case strings.HasPrefix(k, "Mid-server-"):
+		return "production"
+	case strings.HasPrefix(k, "SB-Mid-client-"), strings.HasPrefix(k, "Mid-client-"):
+		return "SALAH: ini client key, harus server key"
+	default:
+		return "format tidak dikenal"
+	}
+}
+
 // CreateSnapTransaction meminta Snap token untuk DP booking.
 // Order ID = kode booking + timestamp agar unik & bisa direkonstruksi.
 // Durasi bayar mengikuti masa tahan slot (15 menit) -> transaction_expiry.
@@ -104,7 +123,11 @@ func (c *Client) CreateSnapTransaction(ctx context.Context, b *booking.Booking) 
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("midtrans snap HTTP %d: %s", resp.StatusCode, raw)
+		// Sertakan JENIS key (bukan nilainya) + host tujuan. 403 "Access denied"
+		// hampir selalu berarti key sandbox dipakai ke host production atau
+		// sebaliknya, jadi info ini langsung menunjuk penyebabnya.
+		return "", "", fmt.Errorf("midtrans snap HTTP %d: %s (keyKind=%s host=%s)",
+			resp.StatusCode, raw, c.keyKind(), c.snapURL)
 	}
 	var sr snapResponse
 	if err := json.Unmarshal(raw, &sr); err != nil {
