@@ -96,6 +96,7 @@ func ensureRouter() {
 
 		// Webhook Midtrans (status booking HANYA berubah di sini).
 		r.Post("/api/payments/webhook", wh.ServeHTTP)
+		r.Post("/api/internal/migrate-index", migrateIndexHandler(pool))
 
 		// Admin (JWT): login + seluruh endpoint dashboard.
 		authSvc := auth.NewService(pool, cfg.JWTSecret)
