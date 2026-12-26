@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS bookings (
 -- satu slot aktif per lapangan per tanggal per jam
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_slot_per_field
     ON bookings (field_id, booking_date, start_hour)
-    WHERE status IN ('pending_payment','held','confirmed','paid_full','needs_admin_check');
+    WHERE status IN ('pending_payment','held','confirmed','paid_full');
 
 -- field_rates perlu cascade saat field dihapus ulang (idempoten)
 ALTER TABLE fields DROP CONSTRAINT IF EXISTS fields_name_key;

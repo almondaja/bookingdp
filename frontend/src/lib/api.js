@@ -19,4 +19,8 @@ export const api = {
   slots: (fieldId, date) => req(`/api/slots?field_id=${fieldId}&date=${date}`),
   createBooking: (body) => req('/api/bookings', { method: 'POST', body: JSON.stringify(body) }),
   booking: (code) => req(`/api/bookings/${code}`),
+  pay: (code) => req(`/api/bookings/${code}/pay`, { method: 'POST' }),
+  // Fallback bila webhook Midtrans tidak sampai: tanya status langsung ke
+  // Midtrans (server-to-server) dan perbarui booking.
+  verify: (code) => req(`/api/bookings/${code}/verify`, { method: 'POST' }),
 }

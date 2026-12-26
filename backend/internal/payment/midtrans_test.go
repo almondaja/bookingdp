@@ -99,7 +99,7 @@ func TestVerifySignature_GrossAmountDisimpanServer(t *testing.T) {
 	mac := sha512.Sum512([]byte("BK-X-1" + "200" + "30000.00" + "SB-Mid-server-testkey"))
 	p := webhookPayload{
 		OrderID: "BK-X-1", StatusCode: "200",
-		GrossAmount: "999999.00", // dimanipulasi
+		GrossAmount:  "999999.00", // dimanipulasi
 		SignatureKey: hex.EncodeToString(mac[:]),
 	}
 	if !c.verifySignature(p, 30_000) {
@@ -123,21 +123,36 @@ func TestMapStatus(t *testing.T) {
 		want    string
 		actions bool
 	}{
-		"settle":          {booking.StatusConfirmed, true},
+		"settle": {booking.StatusConfirmed, true},
+		// "settlement" adalah nilai yang benar-benar dikirim Midtrans untuk
+		// QRIS/GoPay. Dulu tidak dikenali sehingga booking stuck di held.
+		"settlement":      {booking.StatusConfirmed, true},
 		"capture":         {booking.StatusConfirmed, true},
 		"expire":          {booking.StatusExpired, true},
 		"cancel":          {booking.StatusCancelled, true},
 		"deny":            {booking.StatusCancelled, true},
-		"refund":          {booking.StatusNeedsAdmin, false},
-		"partial_refund":  {booking.StatusNeedsAdmin, false},
+		"refund":          {booking.StatusNeedsAdmin, true},
+		"partial_refund":  {booking.StatusNeedsAdmin, true},
 		"pending":         {booking.StatusNeedsAdmin, false},
 		"status_aneh_xxx": {"", false},
 	}
 	for in, want := range kasus {
-		got, actions := mapStatus(in)
+		got, actions := mapStatus(in, "")
 		if got != want.want || actions != want.actions {
 			t.Fatalf("mapStatus(%q)=(%s,%v), harap (%s,%v)", in, got, actions, want.want, want.actions)
 		}
+	}
+}
+
+func TestMapStatusFraudChallenge(t *testing.T) {
+	if status, actionable := mapStatus("capture", "challenge"); actionable || status != "" {
+		t.Fatalf("capture challenge tidak boleh mengubah status: (%q,%v)", status, actionable)
+	}
+	if status, actionable := mapStatus("capture", "deny"); !actionable || status != booking.StatusCancelled {
+		t.Fatalf("capture deny harus cancelled: (%q,%v)", status, actionable)
+	}
+	if status, actionable := mapStatus("capture", "accept"); !actionable || status != booking.StatusConfirmed {
+		t.Fatalf("capture accept harus confirmed: (%q,%v)", status, actionable)
 	}
 }
 

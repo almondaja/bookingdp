@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { rupiah, todayISO, nextDays, jamLabel, BOOKING_LABEL } from '../lib/format'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8080').trim().replace(/\/+$/, '')
 
 async function req(path, token, options = {}) {
   const res = await fetch(`${API_URL}${path}`, {
@@ -101,7 +101,7 @@ function Kalender({ token }) {
       )}
       <div className="space-y-2">
         {items.map((b, i) => (
-          <BookingRow key={i} b={b} token={token} onDone={() => setDate(d => d)} />
+          <BookingRow key={b.id || i} b={b} token={token} onDone={() => setDate(d => d)} />
         ))}
         {!items.length && <p className="text-sm text-gray-500">Tidak ada booking.</p>}
       </div>
@@ -118,14 +118,14 @@ function BookingRow({ b, token }) {
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-3 text-sm">
       <div className="flex justify-between">
-        <span className="font-medium">{b.field} · {jamLabel(b.starthour)} · {b.date}</span>
+        <span className="font-medium">{b.field} · {jamLabel(b.start_hour)} · {b.date}</span>
         <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs">{BOOKING_LABEL[b.status] || b.status}</span>
       </div>
-      <p className="text-gray-500">{b.customername} · {b.wa} · {rupiah(b.pricetotal)} (DP {rupiah(b.dpamount)})</p>
+      <p className="text-gray-500">{b.customer_name} · {b.wa} · {rupiah(b.price_total)} (DP {rupiah(b.dp_amount)})</p>
       <div className="mt-2 flex gap-2">
-        <button disabled={busy} onClick={() => act(`/api/admin/bookings/${b.code}/mark-paid`)}
+        <button disabled={busy || !b.id} onClick={() => act(`/api/admin/bookings/${b.id}/mark-paid`)}
           className="rounded-lg bg-green-600 text-white px-3 py-1 text-xs">Tandai lunas</button>
-        <button disabled={busy} onClick={() => act(`/api/admin/bookings/${b.code}/cancel`)}
+        <button disabled={busy || !b.id} onClick={() => act(`/api/admin/bookings/${b.id}/cancel`)}
           className="rounded-lg bg-red-600 text-white px-3 py-1 text-xs">Batalkan</button>
       </div>
     </div>
@@ -167,7 +167,7 @@ function Kelola({ token }) {
           {fields.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
         <input type="date" value={manual.date} onChange={e => setManual({ ...manual, date: e.target.value })} className="rounded-lg border border-gray-300 p-2" />
-        <input type="number" min="0" max="22" value={manual.start_hour} onChange={e => setManual({ ...manual, start_hour: +e.target.value })} className="rounded-lg border border-gray-300 p-2" placeholder="Jam" />
+        <input type="number" min="0" max="23" value={manual.start_hour} onChange={e => setManual({ ...manual, start_hour: +e.target.value })} className="rounded-lg border border-gray-300 p-2" placeholder="Jam" />
         <input value={manual.customer_name} onChange={e => setManual({ ...manual, customer_name: e.target.value })} required className="rounded-lg border border-gray-300 p-2" placeholder="Nama pelanggan" />
         <input value={manual.customer_wa} onChange={e => setManual({ ...manual, customer_wa: e.target.value })} required className="col-span-2 rounded-lg border border-gray-300 p-2" placeholder="Nomor WhatsApp" />
         <button className="col-span-2 rounded-xl bg-brand text-white font-semibold p-3">Buat booking manual</button>

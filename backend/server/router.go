@@ -78,11 +78,21 @@ func ensureRouter() {
 		})
 
 		// Publik
+		loginLimit := newRateLimiter(10, time.Minute)
+		createLimit := newRateLimiter(20, time.Minute)
+		statusLimit := newRateLimiter(120, time.Minute)
+		payLimit := newRateLimiter(30, time.Minute)
+		verifyLimit := newRateLimiter(30, time.Minute)
+
 		r.Get("/api/settings", settingsHandler(pool))
 		r.Get("/api/fields", fieldsHandler(pool))
 		r.Get("/api/slots", slotsHandler(bs))
-		r.Post("/api/bookings", createBookingHandler(bs, cfg))
-		r.Get("/api/bookings/{code}", statusHandler(bs))
+		r.With(rateLimitMiddleware(createLimit)).Post("/api/bookings", createBookingHandler(bs, cfg))
+		r.With(rateLimitMiddleware(statusLimit)).Get("/api/bookings/{code}", statusHandler(bs))
+		r.With(rateLimitMiddleware(payLimit)).Post("/api/bookings/{code}/pay", payBookingHandler(mc, bs))
+		// Fallback bila webhook Midtrans tidak sampai: tanya status langsung
+		// ke Midtrans dan perbarui booking lewat jalur yang sama.
+		r.With(rateLimitMiddleware(verifyLimit)).Post("/api/bookings/{code}/verify", verifyBookingHandler(mc, wh, bs))
 
 		// Webhook Midtrans (status booking HANYA berubah di sini).
 		r.Post("/api/payments/webhook", wh.ServeHTTP)
@@ -90,7 +100,7 @@ func ensureRouter() {
 		// Admin (JWT): login + seluruh endpoint dashboard.
 		authSvc := auth.NewService(pool, cfg.JWTSecret)
 		ah := admin.NewHandlers(pool, bs, authSvc)
-		r.Post("/api/admin/login", ah.Login())
+		r.With(rateLimitMiddleware(loginLimit)).Post("/api/admin/login", ah.Login())
 		r.Route("/api/admin", func(ar chi.Router) {
 			ar.Use(authSvc.Middleware)
 			ar.Get("/calendar", ah.Calendar())

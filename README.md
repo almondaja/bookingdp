@@ -44,6 +44,7 @@ bookingdp/
 ```bash
 # 1. Database — buat DB PostgreSQL, jalankan migrasi:
 psql "$DATABASE_URL" -f backend/migrations/0001_init.sql
+psql "$DATABASE_URL" -f backend/migrations/0002_needs_admin_not_blocking.sql
 
 # 2. Seed data demo (3 lapangan, booking 7 hari, admin demo):
 export DATABASE_URL=... ADMIN_PASSWORD=admin123
@@ -63,8 +64,8 @@ Login admin demo: username `admin`, password = `ADMIN_PASSWORD` yang disemai.
 
 ### Database — Neon / Supabase
 1. Buat proyek → salin connection string (`...?sslmode=require`).
-2. Jalankan `backend/migrations/0001_init.sql` (SQL editor Neon/Supabase bisa
-   langsung tempel isinya), lalu `go run ./seed` dari laptop Anda dengan
+2. Jalankan `backend/migrations/0001_init.sql` lalu `backend/migrations/0002_needs_admin_not_blocking.sql`
+   (SQL editor Neon/Supabase bisa langsung tempel isinya), lalu `go run ./seed` dari laptop Anda dengan
    `DATABASE_URL` produksi.
 
 ### Backend — Render (atau Railway)
@@ -314,7 +315,8 @@ Membedakan penyebabnya:
 ## Endpoint API
 
 Publik: `GET /api/settings` · `GET /api/fields` · `GET /api/slots?field_id=&date=`
-· `POST /api/bookings` · `GET /api/bookings/{code}`
+· `POST /api/bookings` · `GET /api/bookings/{code}` · `POST /api/bookings/{code}/pay`
+· `POST /api/bookings/{code}/verify`
 
 Midtrans: `POST /api/payments/webhook`
 

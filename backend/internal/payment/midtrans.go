@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,6 +71,10 @@ type snapRequest struct {
 	ItemDetails        []itemDetail       `json:"item_details"`
 	CustomerDetail     customerDetail     `json:"customer_details"`
 	Expiry             expiry             `json:"expiry"`
+	// NotificationURLs WAJIB: tanpa ini Midtrans tidak pernah memberi tahu
+	// backend bahwa pembayaran selesai, dan status booking stuck di
+	// "menunggu pembayaran DP" selamanya.
+	NotificationURLs []string `json:"notification_urls,omitempty"`
 }
 
 // itemDetail rincian item untuk Snap. Menurut dokumentasi Midtrans parameter
@@ -135,7 +141,7 @@ func (c *Client) CreateSnapTransaction(ctx context.Context, b *booking.Booking) 
 	orderID = fmt.Sprintf("%s-%d", b.Code, time.Now().Unix())
 	// Jumlah item_details * harga harus sama dengan gross_amount (DP), kalau
 	// tidak Midtrans menolak transaksi.
-	body, _ := json.Marshal(snapRequest{
+	sr := snapRequest{
 		TransactionDetails: transactionDetails{OrderID: orderID, GrossAmt: b.DpAmount},
 		ItemDetails: []itemDetail{{
 			ID:       "DP-" + b.Code,
@@ -145,7 +151,14 @@ func (c *Client) CreateSnapTransaction(ctx context.Context, b *booking.Booking) 
 		}},
 		CustomerDetail: customerDetail{FirstName: b.CustomerName, Phone: b.CustomerWA},
 		Expiry:         expiry{Unit: "minute", Duration: 15},
-	})
+	}
+	// Webhook URL: dari PUBLIC_BASE_URL env (mis. https://bookingdp-api.vercel.app).
+	// Tanpa ini Midtrans tidak pernah memberi tahu backend bahwa DP sudah
+	// dibayar, sehingga status booking stuck di pending_payment.
+	if base := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); base != "" {
+		sr.NotificationURLs = []string{strings.TrimRight(base, "/") + "/api/payments/webhook"}
+	}
+	body, _ := json.Marshal(sr)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.snapURL, bytes.NewReader(body))
 	if err != nil {
@@ -168,14 +181,171 @@ func (c *Client) CreateSnapTransaction(ctx context.Context, b *booking.Booking) 
 		return "", "", fmt.Errorf("midtrans snap HTTP %d: %s (keyKind=%s host=%s modeKey=%s modeHost=%s)",
 			resp.StatusCode, raw, c.keyKind(), c.snapURL, keyMode(c.serverKey), hostMode(c.snapURL))
 	}
-	var sr snapResponse
-	if err := json.Unmarshal(raw, &sr); err != nil {
+	var sr2 snapResponse
+	if err := json.Unmarshal(raw, &sr2); err != nil {
 		return "", "", err
 	}
-	if sr.Token == "" {
+	if sr2.Token == "" {
 		return "", "", errors.New("midtrans snap tidak mengembalikan token")
 	}
-	return sr.Token, orderID, nil
+	return sr2.Token, orderID, nil
+}
+
+// txStatus sebagian respons GET /v2/{order_id}/status.
+type txStatus struct {
+	OrderID           string `json:"order_id"`
+	StatusCode        string `json:"status_code"`
+	GrossAmount       string `json:"gross_amount"`
+	TransactionStatus string `json:"transaction_status"`
+	PaymentType       string `json:"payment_type"`
+	FraudStatus       string `json:"fraud_status"`
+	SignatureKey      string `json:"signature_key"`
+}
+
+// ErrTxNotFound transaksi belum ada di Midtrans (pelanggan belum pernah
+// membuka popup pembayaran, atau order_id/token tidak dikenal).
+var ErrTxNotFound = errors.New("transaksi tidak ditemukan di Midtrans")
+
+// GetTransactionStatus menanyakan status transaksi lewat Core API
+// (GET /v2/{order_id}/status). Butuh order_id yang benar.
+func (c *Client) GetTransactionStatus(ctx context.Context, orderID string) (*txStatus, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.statusURL()+"/"+orderID+"/status", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(c.serverKey, "")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("midtrans status HTTP %d: %s", resp.StatusCode, raw)
+	}
+	var st txStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// GetSnapStatus menanyakan status transaksi lewat Snap API memakai TOKEN yang
+// kita simpan di bookings.snap_token (GET /snap/v1/transactions/{token}/status).
+// Ini jalur yang paling andal: token selalu ada begitu popup bayar dibuat,
+// sedangkan order_id hanya diketahui Midtrans setelah transaksi dibuat dan
+// dulu tidak pernah kita simpan.
+func (c *Client) GetSnapStatus(ctx context.Context, token string) (*txStatus, error) {
+	base := strings.TrimRight(strings.TrimSuffix(c.snapURL, "/v1/transactions"), "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		base+"/v1/transactions/"+token+"/status", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(c.serverKey, "")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrTxNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("midtrans snap status HTTP %d: %s", resp.StatusCode, raw)
+	}
+	var st txStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, err
+	}
+	if st.OrderID == "" {
+		return nil, ErrTxNotFound
+	}
+	return &st, nil
+}
+
+// statusURL mengembalikan base URL REST API sesuai mode (sandbox/production)
+// — diturunkan dari snapURL yang sudah dikonfigurasi.
+func (c *Client) statusURL() string {
+	if strings.Contains(c.snapURL, "app.sandbox.midtrans.com") {
+		return "https://api.sandbox.midtrans.com/v2"
+	}
+	return "https://api.midtrans.com/v2"
+}
+
+// ProcessTransaction memproses satu transaksi Midtrans (dari webhook ATAU
+// hasil status-check): verifikasi signature, catat payment idempoten, dan
+// perbarui status booking. Dipakai bersama agar webhook dan fallback verify
+// punya jalur identik.
+//
+// trusted=true dipakai untuk hasil GET status yang kita minta sendiri dengan
+// Basic auth server key — respons itu sudah terautentikasi dan TIDAK membawa
+// signature_key, jadi verifikasi signature dilewati.
+func (h *Handler) ProcessTransaction(ctx context.Context, orderID, statusCode, grossAmount, trxStatus, paymentType, fraudStatus, signature string, raw []byte, trusted bool) error {
+	// order_id = "<code>-<ts>".
+	code := orderID
+	for i := len(code) - 1; i >= 0; i-- {
+		if code[i] == '-' {
+			code = code[:i]
+			break
+		}
+	}
+	b, err := h.bookings.GetByCode(ctx, code)
+	if err != nil {
+		return err
+	}
+	if b == nil {
+		return nil // order tak dikenal: diam-diam selesai
+	}
+
+	if !trusted {
+		p := webhookPayload{
+			OrderID: orderID, StatusCode: statusCode, GrossAmount: grossAmount,
+			TransactionStatus: trxStatus, PaymentType: paymentType, FraudStatus: fraudStatus,
+			SignatureKey: signature,
+		}
+		if !h.client.verifySignature(p, b.DpAmount) {
+			return errSignature
+		}
+	}
+
+	// RecordPayment idempoten (order_id UNIQUE). Hasilnya TIDAK dipakai untuk
+	// menghentikan proses: kalau payload pertama dulu tercatat saat mapping
+	// statusnya masih salah, verify berikutnya harus tetap bisa memperbaiki
+	// status booking. Pengaman duplikat ada di pengecekan status booking di
+	// bawah (hanya booking pending/held yang boleh berubah).
+	if _, err := h.bookings.RecordPayment(ctx, booking.Payment{
+		BookingID: b.ID, OrderID: orderID, GrossAmount: grossAmountInt(grossAmount, b.DpAmount),
+		PaymentType: paymentType, TransactionStatus: trxStatus,
+		RawPayload: raw,
+	}); err != nil {
+		return err
+	}
+
+	newStatus, actionable := mapStatus(trxStatus, fraudStatus)
+	if !actionable {
+		return nil
+	}
+	if newStatus == booking.StatusNeedsAdmin {
+		if b.Status == booking.StatusNeedsAdmin {
+			return nil
+		}
+		return h.bookings.SetStatus(ctx, b.Code, newStatus)
+	}
+	// Sudah final: jangan sentuh lagi (ConfirmPayment hanya berlaku untuk
+	// pending_payment/held, sisanya akan salah ditandai needs_admin_check).
+	if b.Status == booking.StatusConfirmed || b.Status == booking.StatusPaidFull {
+		return nil
+	}
+	if err := h.bookings.ConfirmPayment(ctx, b.Code, newStatus); err != nil {
+		if errors.Is(err, booking.ErrSlotGone) {
+			return h.bookings.SetStatus(ctx, b.Code, booking.StatusNeedsAdmin)
+		}
+		return err
+	}
+	return nil
 }
 
 // webhookPayload bentuk notifikasi Midtrans.
@@ -200,10 +370,14 @@ func (c *Client) verifySignature(p webhookPayload, expectedAmount int64) bool {
 
 var errSignature = errors.New("signature_key tidak valid")
 
+// ErrSignature diekspos agar handler verify bisa membedakan kegagalan
+// signature dari error lain.
+var ErrSignature = errSignature
+
 // Webhook menghasilkan pesan error HTTP bila signature salah, dan selalu
 // 200 kecuali itu (Midtrans menganggap non-2xx perlu retry).
 type Handler struct {
-	client  *Client
+	client   *Client
 	bookings *booking.Service
 }
 
@@ -215,15 +389,45 @@ func NewHandler(c *Client, bs *booking.Service) *Handler { return &Handler{clien
 //   - cancel/deny              -> cancelled
 //   - refund/partial_refund    -> needs_admin_check (kasus telat bayar /
 //     refund manual oleh admin)
-func mapStatus(ts string) (string, bool) {
+//
+// grossAmountInt membaca nominal Midtrans ("33000.00") menjadi integer rupiah.
+func grossAmountInt(s string, fallback int64) int64 {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return fallback
+	}
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		s = s[:i]
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
+}
+
+func mapStatus(ts, fraudStatus string) (string, bool) {
 	switch ts {
-	case "settle", "capture":
+	// Midtrans mengirim "settlement" untuk QRIS/GoPay/transfer, sedangkan
+	// "settle" adalah nilai lama/legacy. Keduanya harus dikenali — inilah
+	// sebab utama status booking tidak pernah berubah jadi confirmed.
+	case "settlement", "settle":
+		return booking.StatusConfirmed, true
+	case "capture":
+		switch fraudStatus {
+		case "challenge":
+			return "", false
+		case "deny":
+			return booking.StatusCancelled, true
+		}
 		return booking.StatusConfirmed, true
 	case "expire":
 		return booking.StatusExpired, true
 	case "cancel", "deny":
 		return booking.StatusCancelled, true
-	case "refund", "partial_refund", "pending", "authorize":
+	case "refund", "partial_refund":
+		return booking.StatusNeedsAdmin, true
+	case "pending", "authorize":
 		return booking.StatusNeedsAdmin, false
 	default:
 		return "", false
@@ -251,56 +455,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Ambil booking berdasar kode (order_id = "<code>-<ts>").
-	code := p.OrderID
-	for i := len(code) - 1; i >= 0; i-- {
-		if code[i] == '-' {
-			code = code[:i]
-			break
-		}
-	}
-	b, err := h.bookings.GetByCode(r.Context(), code)
-	if err != nil || b == nil {
-		// 200 agar Midtrans berhenti retry untuk order tak dikenal.
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
-	// Verifikasi signature dengan amount yang KITA simpan.
-	if !h.client.verifySignature(p, b.DpAmount) {
-		http.Error(w, errSignature.Error(), http.StatusUnauthorized)
-		return
-	}
-
-	// Catat payment sekali (idempoten). Payload kedua untuk order sama
-	// terdeteksi via order_id UNIQUE.
-	idempoten, err := h.bookings.RecordPayment(r.Context(), booking.Payment{
-		BookingID: b.ID, OrderID: p.OrderID, GrossAmount: b.DpAmount,
-		PaymentType: p.PaymentType, TransactionStatus: p.TransactionStatus,
-		RawPayload: raw,
-	})
+	err = h.ProcessTransaction(r.Context(), p.OrderID, p.StatusCode, p.GrossAmount,
+		p.TransactionStatus, p.PaymentType, p.FraudStatus, p.SignatureKey, raw, false)
 	if err != nil {
-		http.Error(w, "kesalahan server", http.StatusInternalServerError)
-		return
-	}
-	if idempoten {
-		w.WriteHeader(http.StatusOK) // sudah pernah diproses
-		return
-	}
-
-	// Terjemahkan status. Slot bisa saja sudah dilepas (expired) — bila
-	// booking tidak lagi dalam status menunggu, tandai perlu cek admin.
-	newStatus, actionable := mapStatus(p.TransactionStatus)
-	if !actionable {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if err := h.bookings.ConfirmPayment(r.Context(), b.Code, newStatus); err != nil {
-		// Booking sudah expired/cancelled saat pembayaran masuk:
-		// tandai needs_admin_check, JANGAN ubah slot.
-		if errors.Is(err, booking.ErrSlotGone) {
-			_ = h.bookings.SetStatus(r.Context(), b.Code, booking.StatusNeedsAdmin)
-			w.WriteHeader(http.StatusOK)
+		if errors.Is(err, errSignature) {
+			http.Error(w, errSignature.Error(), http.StatusUnauthorized)
 			return
 		}
 		http.Error(w, "kesalahan server", http.StatusInternalServerError)

@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math/big"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -46,11 +48,60 @@ type Service struct {
 
 func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
-// Create membuat booking: cek slot -> hitung harga+DP di server -> tahan slot.
+// Pool exposes the underlying connection pool (used by handlers for ad-hoc queries).
+func (s *Service) Pool() *pgxpool.Pool { return s.pool }
+
+// Create membuat booking publik: harga+DP dihitung server, slot ditahan.
 // Jika ada race, unique index DB mengembalikan error 23505 yang diterjemahkan
 // menjadi ErrSlotTaken.
 func (s *Service) Create(ctx context.Context, req SlotReq, dpPercentDefault int) (*Booking, error) {
+	return s.create(ctx, req, dpPercentDefault, false)
+}
+
+// CreateManual membuat booking dari dashboard admin (DP 0%, tanggal lampau boleh).
+func (s *Service) CreateManual(ctx context.Context, req SlotReq) (*Booking, error) {
+	return s.create(ctx, req, 0, true)
+}
+
+func (s *Service) create(ctx context.Context, req SlotReq, dpPct int, allowPast bool) (*Booking, error) {
+	for percobaan := 0; percobaan < 5; percobaan++ {
+		b, err := s.createOnce(ctx, req, dpPct, allowPast)
+		if err == nil {
+			return b, nil
+		}
+		if isCodeCollision(err) {
+			continue
+		}
+		return nil, err
+	}
+	return nil, fmt.Errorf("gagal membuat kode booking unik")
+}
+
+func (s *Service) createOnce(ctx context.Context, req SlotReq, dpPct int, allowPast bool) (*Booking, error) {
 	if req.FieldID == "" || req.CustomerName == "" || req.CustomerWA == "" {
+		return nil, ErrSlotInvalid
+	}
+	if !validUUID(req.FieldID) {
+		return nil, ErrSlotInvalid
+	}
+	if dpPct < 0 || dpPct > 100 {
+		return nil, ErrSlotInvalid
+	}
+
+	// Lepaskan slot kedaluwarsa sebelum cek ketersediaan.
+	if _, err := s.ExpireHeld(ctx); err != nil {
+		return nil, err
+	}
+
+	// Tanggal valid & tidak di masa lalu (WIB).
+	date, err := parseDate(req.Date)
+	if err != nil {
+		return nil, ErrSlotInvalid
+	}
+	if !allowPast && !validBookingDate(date, time.Now()) {
+		return nil, ErrSlotInvalid
+	}
+	if req.StartHour < 0 || req.StartHour > 23 {
 		return nil, ErrSlotInvalid
 	}
 
@@ -73,25 +124,13 @@ func (s *Service) Create(ctx context.Context, req SlotReq, dpPercentDefault int)
 		return nil, ErrSlotGone
 	}
 
-	// 2. Tanggal valid & tidak di masa lalu (WIB).
-	date, err := parseDate(req.Date)
-	if err != nil {
-		return nil, ErrSlotInvalid
-	}
-	if date.Before(time.Now().In(jakarta).Truncate(24 * time.Hour)) {
-		return nil, ErrSlotInvalid
-	}
-	if req.StartHour < 0 || req.StartHour > 22 {
-		return nil, ErrSlotInvalid
-	}
-
-	// 3. Harga dari rate yang cocok (weekday/weekend, rentang jam). SERVER-SIDE.
+	// 2. Harga dari rate yang cocok (weekday/weekend, rentang jam). SERVER-SIDE.
 	dayType := dayType(date)
 	var price int64
 	err = tx.QueryRow(ctx, `
 		SELECT price FROM field_rates
 		WHERE field_id=$1 AND day_type=$2 AND start_hour<=$3 AND end_hour>$3
-		ORDER BY price DESC LIMIT 1`,
+		ORDER BY price ASC LIMIT 1`,
 		req.FieldID, dayType, req.StartHour).Scan(&price)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSlotInvalid
@@ -100,20 +139,19 @@ func (s *Service) Create(ctx context.Context, req SlotReq, dpPercentDefault int)
 		return nil, err
 	}
 
-	// 4. DP persen dari settings (fallback default), dihitung server.
-	dpPct := dpPercentDefault
-	if dpPct <= 0 || dpPct > 100 {
-		dpPct = 30
+	// 3. DP persen dihitung server; 0% hanya untuk booking manual admin.
+	dpAmount := int64(0)
+	if dpPct > 0 {
+		dpAmount, _ = HitungDP(price, dpPct)
 	}
-	dpAmount := price * int64(dpPct) / 100
 
-	// 5. Slot aktif sudah ada?
+	// 4. Slot aktif sudah ada?
 	var exists bool
 	err = tx.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM bookings
 			WHERE field_id=$1 AND booking_date=$2 AND start_hour=$3
-			  AND status IN ('pending_payment','held','confirmed','paid_full','needs_admin_check')
+			  AND status IN ('pending_payment','held','confirmed','paid_full')
 		)`, req.FieldID, req.Date, req.StartHour).Scan(&exists)
 	if err != nil {
 		return nil, err
@@ -122,7 +160,7 @@ func (s *Service) Create(ctx context.Context, req SlotReq, dpPercentDefault int)
 		return nil, ErrSlotTaken
 	}
 
-	// 6. INSERT — jika dua request bersamaan lolos cek di atas,
+	// 5. INSERT — jika dua request bersamaan lolos cek di atas,
 	// partial unique index di DB membuat salah satu gagal di sini.
 	code, err := newCode()
 	if err != nil {
@@ -140,6 +178,9 @@ func (s *Service) Create(ctx context.Context, req SlotReq, dpPercentDefault int)
 		b.PriceTotal, b.DpPercent, b.DpAmount, b.Status, b.HoldExpiresAt,
 	).Scan(&b.ID, &b.CreatedAt)
 	if err != nil {
+		if isCodeCollision(err) {
+			return nil, err // biarkan create() mencoba kode baru
+		}
 		if isUniqueViolation(err) {
 			return nil, ErrSlotTaken // anti booking ganda, level database
 		}
@@ -193,10 +234,34 @@ func (s *Service) SetStatus(ctx context.Context, code, status string) error {
 	return nil
 }
 
-// SetSnapToken menyimpan token Midtrans Snap.
-func (s *Service) SetSnapToken(ctx context.Context, code, token string) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE bookings SET snap_token=$2, updated_at=now() WHERE code=$1`, code, token)
+// LatestOrderID mengembalikan order_id Midtrans terakhir yang tercatat untuk
+// sebuah booking (dipakai fallback verify status).
+func (s *Service) LatestOrderID(ctx context.Context, code string) (string, error) {
+	var oid sql.NullString
+	err := s.pool.QueryRow(ctx, `
+		SELECT p.order_id FROM payments p
+		JOIN bookings b ON b.id = p.booking_id
+		WHERE b.code = $1 ORDER BY p.received_at DESC LIMIT 1`, code).Scan(&oid)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Belum ada payment tercatat — fallback ke midtrans_order_id di bookings.
+		err = s.pool.QueryRow(ctx,
+			`SELECT midtrans_order_id FROM bookings WHERE code=$1 AND midtrans_order_id IS NOT NULL`, code).Scan(&oid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return oid.String, nil
+}
+
+// SetSnapPayment menyimpan token Snap dan order_id Midtrans.
+func (s *Service) SetSnapPayment(ctx context.Context, code, token, orderID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE bookings
+		SET snap_token=$2, midtrans_order_id=NULLIF($3,''), updated_at=now()
+		WHERE code=$1`, code, token, orderID)
 	return err
 }
 
@@ -215,10 +280,11 @@ func newCode() (string, error) {
 }
 
 func isUniqueViolation(err error) bool {
-	var pgErr interface{ SQLState() string }
-	if errors.As(err, &pgErr) {
-		return pgErr.SQLState() == "23505"
-	}
-	return false
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+func isCodeCollision(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "bookings_code_key"
+}

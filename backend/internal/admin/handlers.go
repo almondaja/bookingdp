@@ -2,9 +2,13 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/raymond/bookingdp/backend/internal/auth"
@@ -61,8 +65,12 @@ func (h *Handlers) Calendar() http.HandlerFunc {
 		if date == "" {
 			date = timewall.DateWIB(timewall.NowWIB())
 		}
+		if _, err := timewall.ParseDateWIB(date); err != nil {
+			errJSON(w, 400, "tanggal tidak valid")
+			return
+		}
 		rows, err := h.pool.Query(r.Context(), `
-			SELECT b.code, f.name, to_char(b.booking_date,'YYYY-MM-DD'), b.start_hour,
+			SELECT b.id::text, b.code, f.name, to_char(b.booking_date,'YYYY-MM-DD'), b.start_hour,
 			       b.customer_name, b.customer_wa, b.price_total, b.dp_amount, b.status
 			FROM bookings b JOIN fields f ON f.id=b.field_id
 			WHERE b.booking_date = ANY($1::date[])
@@ -73,16 +81,21 @@ func (h *Handlers) Calendar() http.HandlerFunc {
 		}
 		defer rows.Close()
 		type item struct {
-			Code, Field, Date     string
-			StartHour             int
-			CustomerName, WA      string
-			PriceTotal, DpAmount  int64
-			Status                string
+			ID           string `json:"id"`
+			Code         string `json:"code"`
+			Field        string `json:"field"`
+			Date         string `json:"date"`
+			StartHour    int    `json:"start_hour"`
+			CustomerName string `json:"customer_name"`
+			WA           string `json:"wa"`
+			PriceTotal   int64  `json:"price_total"`
+			DpAmount     int64  `json:"dp_amount"`
+			Status       string `json:"status"`
 		}
 		out := []item{}
 		for rows.Next() {
 			var it item
-			if err := rows.Scan(&it.Code, &it.Field, &it.Date, &it.StartHour,
+			if err := rows.Scan(&it.ID, &it.Code, &it.Field, &it.Date, &it.StartHour,
 				&it.CustomerName, &it.WA, &it.PriceTotal, &it.DpAmount, &it.Status); err != nil {
 				errJSON(w, 500, "kesalahan server")
 				return
@@ -171,33 +184,49 @@ func (h *Handlers) Fields() http.HandlerFunc {
 			}
 			writeJSON(w, 200, out)
 		case http.MethodPost:
-			var req struct {
-				Name  string `json:"name"`
-				Rates []struct {
-					DayType   string `json:"day_type"`
-					StartHour int    `json:"start_hour"`
-					EndHour   int    `json:"end_hour"`
-					Price     int64  `json:"price"`
-				} `json:"rates"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err != nil {
 				errJSON(w, 400, "data lapangan tidak valid")
 				return
 			}
-			var id string
-			err := h.pool.QueryRow(r.Context(),
-				`INSERT INTO fields(name) VALUES($1) RETURNING id::text`, req.Name).Scan(&id)
+			var req fieldInput
+			if err := json.Unmarshal(raw, &req); err != nil {
+				errJSON(w, 400, "data lapangan tidak valid")
+				return
+			}
+			nama, err := req.validate()
+			if err != nil {
+				errJSON(w, 400, err.Error())
+				return
+			}
+			tx, err := h.pool.Begin(r.Context())
 			if err != nil {
 				errJSON(w, 500, "kesalahan server")
 				return
 			}
+			defer tx.Rollback(r.Context())
+			var id string
+			err = tx.QueryRow(r.Context(),
+				`INSERT INTO fields(name) VALUES($1) RETURNING id::text`, nama).Scan(&id)
+			if err != nil {
+				if isUniqueViolation(err) {
+					errJSON(w, 409, "nama lapangan sudah dipakai")
+					return
+				}
+				errJSON(w, 500, "kesalahan server")
+				return
+			}
 			for _, rt := range req.Rates {
-				if _, err := h.pool.Exec(r.Context(), `
+				if _, err := tx.Exec(r.Context(), `
 					INSERT INTO field_rates(field_id, day_type, start_hour, end_hour, price)
 					VALUES ($1::uuid,$2,$3,$4,$5)`, id, rt.DayType, rt.StartHour, rt.EndHour, rt.Price); err != nil {
 					errJSON(w, 500, "gagal menyimpan harga")
 					return
 				}
+			}
+			if err := tx.Commit(r.Context()); err != nil {
+				errJSON(w, 500, "kesalahan server")
+				return
 			}
 			writeJSON(w, 201, map[string]string{"id": id})
 		case http.MethodDelete:
@@ -218,17 +247,32 @@ func (h *Handlers) Fields() http.HandlerFunc {
 func (h *Handlers) Settings() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			errJSON(w, 400, "body tidak valid")
 			return
 		}
-		for k, v := range req {
-			if _, err := h.pool.Exec(r.Context(),
+		norm, err := normalizeSettings(req)
+		if err != nil {
+			errJSON(w, 400, err.Error())
+			return
+		}
+		tx, err := h.pool.Begin(r.Context())
+		if err != nil {
+			errJSON(w, 500, "kesalahan server")
+			return
+		}
+		defer tx.Rollback(r.Context())
+		for k, v := range norm {
+			if _, err := tx.Exec(r.Context(),
 				`INSERT INTO settings(key,value) VALUES($1,$2)
-				 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, k, v); err != nil {
+				 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, k, string(v)); err != nil {
 				errJSON(w, 500, "kesalahan server")
 				return
 			}
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			errJSON(w, 500, "kesalahan server")
+			return
 		}
 		writeJSON(w, 200, map[string]string{"ok": "true"})
 	}
@@ -237,21 +281,40 @@ func (h *Handlers) Settings() http.HandlerFunc {
 // POST /api/admin/bookings — booking manual (langsung confirmed, tanpa DP).
 func (h *Handlers) CreateManual() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var req booking.SlotReq
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
 			errJSON(w, 400, "body tidak valid")
 			return
 		}
-		b, err := h.bs.Create(r.Context(), req, 0)
+		req, err := booking.ParseSlotReqJSON(raw)
 		if err != nil {
-			errJSON(w, 409, err.Error())
+			errJSON(w, 400, "body tidak valid")
+			return
+		}
+		b, err := h.bs.CreateManual(r.Context(), req)
+		switch {
+		case errors.Is(err, booking.ErrSlotTaken):
+			errJSON(w, 409, "slot sudah diambil")
+			return
+		case errors.Is(err, booking.ErrSlotGone):
+			errJSON(w, 409, "lapangan tidak aktif")
+			return
+		case errors.Is(err, booking.ErrSlotInvalid):
+			errJSON(w, 400, "data booking tidak valid")
+			return
+		case err != nil:
+			log.Printf("booking manual gagal: %v", err)
+			errJSON(w, 500, "kesalahan server")
 			return
 		}
 		if err := h.bs.SetStatus(r.Context(), b.Code, booking.StatusConfirmed); err != nil {
 			errJSON(w, 500, "gagal konfirmasi booking manual")
 			return
 		}
-		writeJSON(w, 201, map[string]any{"code": b.Code, "status": booking.StatusConfirmed})
+		writeJSON(w, 201, map[string]any{
+			"id": b.ID, "code": b.Code, "status": booking.StatusConfirmed,
+			"dp_percent": b.DpPercent, "dp_amount": b.DpAmount,
+		})
 	}
 }
 
@@ -264,12 +327,47 @@ func (h *Handlers) MarkPaid() http.HandlerFunc { return h.action(booking.StatusP
 func (h *Handlers) action(status string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
-		ct, err := h.pool.Exec(r.Context(), `
-			UPDATE bookings SET status=$2, updated_at=now() WHERE id=$1::uuid`, id, status)
-		if err != nil || ct.RowsAffected() == 0 {
+		var current string
+		err := h.pool.QueryRow(r.Context(),
+			`SELECT status FROM bookings WHERE id=$1::uuid`, id).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) || err != nil {
 			errJSON(w, 404, "booking tidak ditemukan")
+			return
+		}
+		if !transisiDiizinkan(current, status) {
+			errJSON(w, 409, "status booking tidak bisa diubah")
+			return
+		}
+		ct, err := h.pool.Exec(r.Context(), `
+			UPDATE bookings SET status=$2, updated_at=now()
+			WHERE id=$1::uuid AND status=$3`, id, status, current)
+		if err != nil {
+			if isUniqueViolation(err) {
+				errJSON(w, 409, "slot sudah dipakai booking lain")
+				return
+			}
+			errJSON(w, 500, "kesalahan server")
+			return
+		}
+		if ct.RowsAffected() == 0 {
+			errJSON(w, 409, "status booking berubah, coba lagi")
 			return
 		}
 		writeJSON(w, 200, map[string]string{"status": status})
 	}
+}
+
+func transisiDiizinkan(current, target string) bool {
+	if current == target {
+		return false
+	}
+	switch target {
+	case booking.StatusCancelled, booking.StatusPaidFull:
+		switch current {
+		case booking.StatusPendingPayment, booking.StatusHeld,
+			booking.StatusConfirmed, booking.StatusNeedsAdmin:
+			return true
+		}
+	}
+	return false
 }

@@ -2,6 +2,8 @@ package booking
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,17 +32,31 @@ type Slot struct {
 // Slot kadaluarsa (hold lewat 15 menit) dilepas di tempat (expire on-read)
 // agar tampilan dan pembuatan booking selalu konsisten.
 func (s *Service) Slots(ctx context.Context, fieldID, date string) ([]Slot, error) {
-	// Lepaskan dulu slot "held" yang sudah lewat batas waktu.
-	if _, err := s.pool.Exec(ctx, `
-		UPDATE bookings SET status='expired', updated_at=now()
-		WHERE status='held' AND hold_expires_at < now()`); err != nil {
-		return nil, err
+	if !validUUID(fieldID) {
+		return nil, ErrSlotInvalid
 	}
-
 	dateT, err := parseDate(date)
 	if err != nil {
 		return nil, ErrSlotInvalid
 	}
+
+	// Field harus ada dan aktif.
+	var active bool
+	err = s.pool.QueryRow(ctx, `SELECT is_active FROM fields WHERE id=$1`, fieldID).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !active) {
+		return nil, ErrSlotInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Lepaskan dulu slot "held"/"pending_payment" yang sudah lewat batas waktu.
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE bookings SET status='expired', updated_at=now()
+		WHERE status IN ('held','pending_payment') AND hold_expires_at < now()`); err != nil {
+		return nil, err
+	}
+
 	dayType := dayType(dateT)
 
 	// field_rates menyimpan RENTANG jam (mis. 8..16 = jam 8,9,...,15).
@@ -61,7 +77,7 @@ func (s *Service) Slots(ctx context.Context, fieldID, date string) ([]Slot, erro
 		FROM hours
 		LEFT JOIN bookings b
 		       ON b.field_id=$1 AND b.booking_date=$3 AND b.start_hour=hours.h
-		      AND b.status IN ('pending_payment','held','confirmed','paid_full','needs_admin_check')
+		      AND b.status IN ('pending_payment','held','confirmed','paid_full')
 		ORDER BY hours.h`,
 		fieldID, dayType, date)
 	if err != nil {
@@ -98,8 +114,8 @@ func statusOf(st string) SlotStatus {
 		return SlotDitahan
 	case "":
 		return SlotTersedia
-	case "cancelled", "expired":
-		return SlotTersedia // status mati -> slot kembali tersedia
+	case "cancelled", "expired", "needs_admin_check":
+		return SlotTersedia // status mati / perlu dicek admin tidak mengunci slot
 	default:
 		return SlotTerisi
 	}
@@ -109,7 +125,7 @@ func statusOf(st string) SlotStatus {
 func (s *Service) ExpireHeld(ctx context.Context) (int64, error) {
 	ct, err := s.pool.Exec(ctx, `
 		UPDATE bookings SET status='expired', updated_at=now()
-		WHERE status='held' AND hold_expires_at < now()`)
+		WHERE status IN ('held','pending_payment') AND hold_expires_at < now()`)
 	return ct.RowsAffected(), err
 }
 
