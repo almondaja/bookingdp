@@ -41,8 +41,8 @@ function LoginPage({ onLogin }) {
       <form onSubmit={async e => { e.preventDefault(); setErr('')
         try { onLogin(await req('/api/admin/login', '', { method: 'POST', body: JSON.stringify({ username: u, password: p }) }).token) }
         catch (ex) { setErr(ex.message) } }} className="space-y-3">
-        <input value={u} onChange={e => setU(e.target.value)} required placeholder="Username" className="w-full rounded-lg border border-gray-300 p-3" />
-        <input value={p} onChange={e => setP(e.target.value)} required type="password" placeholder="Password" className="w-full rounded-lg border border-gray-300 p-3" />
+        <input value={u} onChange={e => setU(e.target.value)} required placeholder="Username" className="w-full rounded-lg border border-gray-300 p-3 text-ink placeholder:text-gray-400" />
+        <input value={p} onChange={e => setP(e.target.value)} required type="password" placeholder="Password" className="w-full rounded-lg border border-gray-300 p-3 text-ink placeholder:text-gray-400" />
         <button className="w-full rounded-xl bg-brand text-white font-semibold p-3">Masuk</button>
       </form>
     </main>
@@ -63,7 +63,7 @@ function Ringkasan({ token }) {
   )
 }
 function Card({ label, value, strong }) {
-  return <div className={`rounded-xl border p-4 bg-white border-gray-200 ${strong ? 'ring-1 ring-brand' : ''}`}>
+  return <div className={`rounded-xl border p-4 bg-white border-gray-200 text-ink ${strong ? 'ring-1 ring-brand' : ''}`}>
     <p className="text-xs text-gray-500">{label}</p>
     <p className="text-lg font-bold">{value}</p>
   </div>
@@ -116,7 +116,7 @@ function BookingRow({ b, token }) {
     try { await req(path, token, { method: 'POST' }) } finally { setBusy(false); window.location.reload() }
   }
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3 text-sm">
+    <div className="rounded-xl border border-gray-200 bg-white p-3 text-sm text-ink">
       <div className="flex justify-between">
         <span className="font-medium">{b.field} · {jamLabel(b.start_hour)} · {b.date}</span>
         <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs">{BOOKING_LABEL[b.status] || b.status}</span>
@@ -146,12 +146,12 @@ function Kelola({ token }) {
         try { await req('/api/admin/fields', token, { method: 'POST', body: JSON.stringify({ name: nama, rates: [] }) }); setNama('') } catch (ex) { alert(ex.message) } }}
         className="flex gap-2 mb-3">
         <input value={nama} onChange={e => setNama(e.target.value)} required placeholder="Nama lapangan baru"
-          className="flex-1 rounded-lg border border-gray-300 p-2" />
+          className="flex-1 rounded-lg border border-gray-300 p-2 text-ink placeholder:text-gray-400" />
         <button className="rounded-lg bg-brand text-white px-4">Tambah</button>
       </form>
       <ul className="space-y-1 mb-6">
         {fields.map(f => (
-          <li key={f.id} className="flex justify-between rounded-lg border border-gray-200 bg-white p-3 text-sm">
+          <li key={f.id} className="flex justify-between rounded-lg border border-gray-200 bg-white p-3 text-sm text-ink">
             <span className="font-medium">{f.name}</span>
             <span className={f.is_active ? 'text-green-700' : 'text-gray-400'}>{f.is_active ? 'Aktif' : 'Nonaktif'}</span>
           </li>
@@ -162,14 +162,14 @@ function Kelola({ token }) {
       <form onSubmit={async e => { e.preventDefault()
         try { await req('/api/admin/bookings', token, { method: 'POST', body: JSON.stringify(manual) }); alert('Booking manual dibuat (langsung terkonfirmasi)') } catch (ex) { alert(ex.message) } }}
         className="grid grid-cols-2 gap-2">
-        <select value={manual.field_id} onChange={e => setManual({ ...manual, field_id: e.target.value })} required className="rounded-lg border border-gray-300 p-2">
+        <select value={manual.field_id} onChange={e => setManual({ ...manual, field_id: e.target.value })} required className="rounded-lg border border-gray-300 p-2 text-ink">
           <option value="">— Lapangan —</option>
           {fields.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
-        <input type="date" value={manual.date} onChange={e => setManual({ ...manual, date: e.target.value })} className="rounded-lg border border-gray-300 p-2" />
-        <input type="number" min="0" max="23" value={manual.start_hour} onChange={e => setManual({ ...manual, start_hour: +e.target.value })} className="rounded-lg border border-gray-300 p-2" placeholder="Jam" />
-        <input value={manual.customer_name} onChange={e => setManual({ ...manual, customer_name: e.target.value })} required className="rounded-lg border border-gray-300 p-2" placeholder="Nama pelanggan" />
-        <input value={manual.customer_wa} onChange={e => setManual({ ...manual, customer_wa: e.target.value })} required className="col-span-2 rounded-lg border border-gray-300 p-2" placeholder="Nomor WhatsApp" />
+        <input type="date" value={manual.date} onChange={e => setManual({ ...manual, date: e.target.value })} className="rounded-lg border border-gray-300 p-2 text-ink" />
+        <input type="number" min="0" max="23" value={manual.start_hour} onChange={e => setManual({ ...manual, start_hour: +e.target.value })} className="rounded-lg border border-gray-300 p-2 text-ink placeholder:text-gray-400" placeholder="Jam" />
+        <input value={manual.customer_name} onChange={e => setManual({ ...manual, customer_name: e.target.value })} required className="rounded-lg border border-gray-300 p-2 text-ink placeholder:text-gray-400" placeholder="Nama pelanggan" />
+        <input value={manual.customer_wa} onChange={e => setManual({ ...manual, customer_wa: e.target.value })} required className="col-span-2 rounded-lg border border-gray-300 p-2 text-ink placeholder:text-gray-400" placeholder="Nomor WhatsApp" />
         <button className="col-span-2 rounded-xl bg-brand text-white font-semibold p-3">Buat booking manual</button>
       </form>
     </section>

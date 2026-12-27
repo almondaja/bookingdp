@@ -78,8 +78,8 @@ pemasangan.
 2. Demo memakai **Midtrans mode sandbox** — tidak ada uang sungguhan yang
    ditagih. Contoh kartu uji: `4811 1111 1111 1114`, CVV `123`, OTP `112233`.
 3. Untuk melihat dashboard admin, buka
-   https://frontend-omega-rouge-44.vercel.app/#admin. Akun demo admin
-   diberikan saat presentasi.
+   https://frontend-omega-rouge-44.vercel.app/#admin lalu login dengan
+   username `admin` dan password `admin123`.
 
 ## Spesifikasi singkat
 
