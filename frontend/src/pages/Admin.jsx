@@ -101,6 +101,23 @@ export default function Admin() {
 
 function LoginPage({ onLogin, notice }) {
   const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function masuk(e) {
+    e.preventDefault()
+    if (busy) return
+    setErr(''); setBusy(true)
+    try {
+      const data = await req('/api/admin/login', '', { method: 'POST', body: JSON.stringify({ username: u, password: p }) })
+      if (!data.token || typeof data.token !== 'string') throw new Error('Token login tidak diterima dari server')
+      onLogin(data.token)
+    } catch (ex) {
+      setErr(ex.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <main className="max-w-sm mx-auto px-4 py-16">
       <div className="court-line pt-6 mb-6">
@@ -109,9 +126,7 @@ function LoginPage({ onLogin, notice }) {
       </div>
       {notice && !err && <p role="status" className="mb-3 border-2 border-amber-board bg-court-800 p-3 text-sm font-medium text-chalk">{notice}</p>}
       {err && <p role="alert" className="mb-3 border-2 border-coral bg-court-800 p-3 text-sm font-medium text-chalk">{err}</p>}
-      <form onSubmit={async e => { e.preventDefault(); setErr('')
-        try { onLogin(await req('/api/admin/login', '', { method: 'POST', body: JSON.stringify({ username: u, password: p }) }).token) }
-        catch (ex) { setErr(ex.message) } }} className="ticket border-2 border-ink p-5 shadow-hard space-y-4">
+      <form onSubmit={masuk} className="ticket border-2 border-ink p-5 shadow-hard space-y-4">
         <label className="block">
           <span className="block text-[11px] uppercase tracking-widest text-ink/60 mb-1">Username</span>
           <input value={u} onChange={e => setU(e.target.value)} required autoComplete="username" placeholder="Username"
@@ -122,7 +137,7 @@ function LoginPage({ onLogin, notice }) {
           <input value={p} onChange={e => setP(e.target.value)} required type="password" autoComplete="current-password" placeholder="Password"
             className="w-full bg-white border-2 border-ink p-3 text-ink placeholder:text-ink/40 focus:outline-none focus:bg-amber-board/20" />
         </label>
-        <button className={`${btnPrimary} w-full p-3 text-xl`}>Masuk</button>
+        <button disabled={busy} className={`${btnPrimary} w-full p-3 text-xl`}>{busy ? 'Memeriksa…' : 'Masuk'}</button>
       </form>
       <p className="mt-5 text-center text-xs text-chalk/60">
         <a href="#/" className="underline underline-offset-4 hover:text-chalk">← Halaman booking pelanggan</a>
