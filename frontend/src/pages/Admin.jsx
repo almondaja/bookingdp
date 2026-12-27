@@ -8,8 +8,19 @@ async function req(path, token, options = {}) {
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...options,
   })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Terjadi kesalahan')
+  const text = await res.text().catch(() => '')
+  let data = {}
+  try { data = text ? JSON.parse(text) : {} } catch { data = {} }
+  if (!res.ok) {
+    // Token admin kedaluwarsa/dicabut: backend membalas 401 teks biasa.
+    // Bersihkan token dan kembalikan ke halaman login.
+    if (res.status === 401 && token) {
+      localStorage.removeItem('admin_token')
+      window.dispatchEvent(new Event('admin-unauthorized'))
+      throw new Error('Sesi admin berakhir. Silakan login ulang.')
+    }
+    throw new Error(data.error || (res.status === 401 ? 'Sesi admin tidak valid. Silakan login ulang.' : `Terjadi kesalahan (HTTP ${res.status})`))
+  }
   return data
 }
 
@@ -48,9 +59,21 @@ function waLink(wa) {
 // Dashboard admin (login): ringkasan -> kalender -> kelola lapangan -> booking manual.
 export default function Admin() {
   const [token, setToken] = useState(() => localStorage.getItem('admin_token') || '')
+  const [expired, setExpired] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const bump = useCallback(() => setRefresh(n => n + 1), [])
-  if (!token) return <LoginPage onLogin={t => { localStorage.setItem('admin_token', t); setToken(t) }} />
+
+  useEffect(() => {
+    const onUnauthorized = () => { setExpired(true); setToken('') }
+    window.addEventListener('admin-unauthorized', onUnauthorized)
+    return () => window.removeEventListener('admin-unauthorized', onUnauthorized)
+  }, [])
+
+  if (!token) {
+    return <LoginPage
+      notice={expired ? 'Sesi admin berakhir. Silakan login ulang.' : ''}
+      onLogin={t => { localStorage.setItem('admin_token', t); setExpired(false); setToken(t) }} />
+  }
 
   return (
     <main className="max-w-4xl mx-auto px-4 pb-16">
@@ -76,7 +99,7 @@ export default function Admin() {
   )
 }
 
-function LoginPage({ onLogin }) {
+function LoginPage({ onLogin, notice }) {
   const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState('')
   return (
     <main className="max-w-sm mx-auto px-4 py-16">
@@ -84,6 +107,7 @@ function LoginPage({ onLogin }) {
         <p className="text-[11px] tracking-[0.35em] text-chalk/50 uppercase">Panel Pemilik</p>
         <h1 className="font-display text-4xl uppercase leading-none text-chalk">Login Admin</h1>
       </div>
+      {notice && !err && <p role="status" className="mb-3 border-2 border-amber-board bg-court-800 p-3 text-sm font-medium text-chalk">{notice}</p>}
       {err && <p role="alert" className="mb-3 border-2 border-coral bg-court-800 p-3 text-sm font-medium text-chalk">{err}</p>}
       <form onSubmit={async e => { e.preventDefault(); setErr('')
         try { onLogin(await req('/api/admin/login', '', { method: 'POST', body: JSON.stringify({ username: u, password: p }) }).token) }
